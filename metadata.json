@@ -1,0 +1,6 @@
+{
+  "name": "IBB CITY DRIVE – محاكي مدينة إب",
+  "description": "محاكي قيادة سيارات ثلاثي الأبعاد يحاكي شوارع وجبال وأجواء مدينة إب اليمنية بسيارات واقعية وأنماط لعب متعددة.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
