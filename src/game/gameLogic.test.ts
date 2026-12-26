@@ -10,15 +10,34 @@ import {
   generateCityBuildings,
   ROAD_SEGMENTS,
 } from './ibbGeo';
-import { createInitialPhysicsState, stepVehiclePhysics, getWeatherGripMultiplier } from './physics';
+import {
+  createInitialPhysicsState,
+  engineTorqueFactor,
+  stepVehiclePhysics,
+  getWeatherGripMultiplier,
+} from './physics';
 import { VEHICLE_SPECS } from './vehiclesData';
 import { createCustomRouteMission, createMissionForMode, stepMission, buildMissionSummary } from './missions';
+import {
+  createInitialGeoDriveState,
+  enuDeltaToWgs84,
+  IBB_G3D_LANDMARKS,
+  offsetWgs84,
+  stepGeoDrivePhysics,
+} from './geospatialDrive';
 import {
   TAIZ_STREET_PHASE01_BUILDINGS,
   getTaizPhase01Summary,
   isInsideTaizPhase01Pilot,
   taizCenterXAtZ,
 } from './gis/taizStreetData';
+import {
+  RING_ROAD_SEGMENTS,
+  RING_SEG01_BUILDINGS,
+  RING_SEG01_POINTS,
+  getRingSeg01Summary,
+  isInsideRingSeg01Pilot,
+} from './gis/ringRoadData';
 import { getMobileProfile } from './mobileOptimization';
 import type { InputState } from './types';
 
@@ -148,3 +167,122 @@ test('Phase 01 Taiz Street GIS dataset has provenance tags, road clearance, and 
     assert.ok(p.vramBudgetMb > 0 && p.drawCallBudget > 0);
   }
 });
+
+test('Land Cruiser 2006 GXR 4.5L I6 specs, torque curve, 4H/4L transfer case, and sliding collision', () => {
+  const lc06 = VEHICLE_SPECS.land_cruiser_2006;
+  assert.equal(lc06.is4wd, true);
+  assert.equal(lc06.topGear, 5);
+  assert.deepEqual(lc06.gearRatios, [4.08, 2.29, 1.49, 1.0, 0.88]);
+  assert.equal(lc06.peakTorqueNm, 407);
+
+  // Peak torque occurs at 3200 RPM and tapers at redline/idle
+  const peak = engineTorqueFactor(3200, 3200);
+  const idle = engineTorqueFactor(900, 3200);
+  const redline = engineTorqueFactor(6000, 3200);
+  assert.ok(peak > idle && peak > redline, `expected peak(${peak}) > idle(${idle}) and redline(${redline})`);
+
+  // 4L caps flat-road top speed well below 4H
+  const flat4H = createInitialPhysicsState(-62, 3, -Math.PI / 2);
+  flat4H.driveMode = '4H';
+  const flat4L = createInitialPhysicsState(-62, 3, -Math.PI / 2);
+  flat4L.driveMode = '4L';
+  const gas = emptyInput();
+  gas.throttle = true;
+  const buildings = generateCityBuildings();
+  for (let i = 0; i < 200; i++) {
+    stepVehiclePhysics(flat4H, gas, lc06, 'auto', 'clear', 0.04, buildings);
+    stepVehiclePhysics(flat4L, gas, lc06, 'auto', 'clear', 0.04, buildings);
+  }
+  assert.ok(flat4L.speed < flat4H.speed * 0.6, `4L (${flat4L.speed}) must cap speed below 4H (${flat4H.speed})`);
+
+  // Sliding collision avoids violent full-speed reverse bounce
+  const wallBox = [
+    {
+      id: 'test_wall',
+      x: 0,
+      z: -10,
+      y: 0,
+      width: 20,
+      depth: 4,
+      height: 10,
+      rotationY: 0,
+      style: 'commercial' as const,
+      colorHex: '#cccccc',
+      accentHex: '#222222',
+      floors: 3,
+    },
+  ];
+  const colState = createInitialPhysicsState(0, -6.95, 0);
+  colState.speed = 14;
+  const hit = stepVehiclePhysics(colState, emptyInput(), lc06, 'auto', 'clear', 0.03, wallBox);
+  assert.ok(hit.impactStrength > 0.2);
+  assert.ok(colState.damage > 0);
+  assert.ok(colState.speed >= -1.0, `sliding impact should not bounce fiercely backward, got ${colState.speed}`);
+});
+
+test('Ibb Ring Road 8-segment registry joins seamlessly and Segment 01 buildings are provisional & road-clear', () => {
+  assert.equal(RING_ROAD_SEGMENTS.length, 8);
+  const ring = ROAD_SEGMENTS.find((s) => s.id === 'ring_road')!;
+  assert.equal(ring.points.length, 57);
+
+  // Verify Segment 01 points match ibbGeo.ts exact Ring Road elevation & alignment
+  const seg01Meta = RING_ROAD_SEGMENTS[0];
+  for (let i = 0; i < RING_SEG01_POINTS.length; i++) {
+    const expected = ring.points[seg01Meta.startPointIdx + i];
+    const actual = RING_SEG01_POINTS[i];
+    assert.ok(Math.abs(actual.x - expected.x) < 0.05, `seg01 pt ${i} x mismatch`);
+    assert.ok(Math.abs(actual.z - expected.z) < 0.05, `seg01 pt ${i} z mismatch`);
+    assert.ok(Math.abs(actual.y - expected.y) < 0.05, `seg01 pt ${i} y mismatch`);
+  }
+
+  // Verify seamless circular continuity across all 8 segments (end == next start)
+  for (let i = 0; i < RING_ROAD_SEGMENTS.length; i++) {
+    const cur = RING_ROAD_SEGMENTS[i];
+    const nxt = RING_ROAD_SEGMENTS[(i + 1) % RING_ROAD_SEGMENTS.length];
+    const curEnd = ring.points[cur.endPointIdx];
+    const nxtStart = ring.points[nxt.startPointIdx];
+    assert.ok(Math.hypot(curEnd.x - nxtStart.x, curEnd.z - nxtStart.z) < 0.01, `gap between ${cur.id} and ${nxt.id}`);
+    assert.ok(Math.abs(curEnd.y - nxtStart.y) < 0.01, `elevation gap between ${cur.id} and ${nxt.id}`);
+  }
+
+  const summary = getRingSeg01Summary();
+  assert.equal(summary.totalBuildings, 12);
+  assert.equal(summary.westCount, 6);
+  assert.equal(summary.eastCount, 6);
+  assert.equal(summary.pendingFieldPhotos, 12);
+
+  for (const b of RING_SEG01_BUILDINGS) {
+    assert.equal(b.isProvisional, true);
+    assert.equal(b.photogrammetryStatus, 'pending_field_photos');
+    assert.ok(isInsideRingSeg01Pilot(b.x, b.z), `ring building ${b.id} must lie inside Segment 01 pilot bounds`);
+    const q = queryClosestRoad(b.x, b.z);
+    assert.ok(q.distance > 10.0, `ring building ${b.id} too close to road asphalt (${q.distance})`);
+  }
+});
+
+test('Google 3D Tiles WGS84/ENU driving physics moves accurately in real coordinates with 4L speed cap', () => {
+  const center = IBB_G3D_LANDMARKS.center;
+  // ~111.32m north equals +0.001 deg latitude
+  const north = enuDeltaToWgs84(center.lat, center.lon, 0, 111.32);
+  assert.ok(Math.abs(north.lat - (center.lat + 0.001)) < 1e-6);
+  assert.ok(Math.abs(north.lon - center.lon) < 1e-9);
+
+  // offsetWgs84 east matches positive longitude shift scaled by cos(lat)
+  const east = offsetWgs84(center.lat, center.lon, Math.PI / 2, 100);
+  assert.ok(east.lon > center.lon);
+  assert.ok(Math.abs(east.lat - center.lat) < 1e-7);
+
+  // Land Cruiser 2006 GXR drives East from center (headingDeg = 90) and 4L caps speed below 4H
+  const s4H = createInitialGeoDriveState(center);
+  const s4L = createInitialGeoDriveState(center);
+  s4L.driveMode = '4L';
+  for (let i = 0; i < 160; i++) {
+    stepGeoDrivePhysics(s4H, { throttle: 1, brake: 0, steer: 0, handbrake: false }, VEHICLE_SPECS.land_cruiser_2006, 'auto', 0.04);
+    stepGeoDrivePhysics(s4L, { throttle: 1, brake: 0, steer: 0, handbrake: false }, VEHICLE_SPECS.land_cruiser_2006, 'auto', 0.04);
+  }
+  assert.ok(s4H.lon > center.lon, 'heading East should increase WGS84 longitude');
+  assert.ok(s4H.odometerKm > 0.05);
+  assert.ok(s4L.speedMs < s4H.speedMs * 0.65, `4L (${s4L.speedMs}) should cap speed below 4H (${s4H.speedMs})`);
+});
+
+

@@ -11,15 +11,19 @@ import {
   Wrench,
 } from 'lucide-react';
 import type { CameraMode, HudSnapshot, InputState } from '../game/types';
+import type { MultiplayerSnapshot } from '../game/multiplayerClient';
 import { Minimap } from './Minimap';
 
 interface HudOverlayProps {
   hud: HudSnapshot;
   muted: boolean;
   showTouchControls: boolean;
+  mpStatus?: MultiplayerSnapshot;
   onCycleCamera: () => void;
   onToggleLights: () => void;
   onToggleMute: () => void;
+  onToggleDriveMode?: () => void;
+  onShiftManual?: (dir: 1 | -1) => void;
   onOpenGarage: () => void;
   onOpenModes: () => void;
   onPause: () => void;
@@ -41,9 +45,12 @@ export function HudOverlay({
   hud,
   muted,
   showTouchControls,
+  mpStatus,
   onCycleCamera,
   onToggleLights,
   onToggleMute,
+  onToggleDriveMode,
+  onShiftManual,
   onOpenGarage,
   onOpenModes,
   onPause,
@@ -66,9 +73,9 @@ export function HudOverlay({
       )}
 
       {/* TOP ROW: Compact Utility Cluster (Right in RTL) + Mission Bar (Center) + Cash/Elevation (Left in RTL) */}
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-2 sm:gap-3">
         {/* Right (Start in RTL): Compact square utility icons */}
-        <div className="pointer-events-auto flex items-center gap-1.5 bg-[#101813]/88 border border-white/12 rounded-lg p-1.5">
+        <div className="pointer-events-auto flex items-center gap-1 sm:gap-1.5 bg-[#101813]/88 border border-white/12 rounded-lg p-1 sm:p-1.5">
           <button
             type="button"
             tabIndex={-1}
@@ -191,8 +198,19 @@ export function HudOverlay({
           </div>
         )}
 
-        {/* Left (End in RTL): Cash + Elevation */}
+        {/* Left (End in RTL): Live Room (when joined) + Cash + Elevation */}
         <div className="flex items-center gap-2 sm:gap-3 bg-[#101813]/88 border border-white/12 rounded-lg px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-xs sm:text-sm shrink-0">
+          {mpStatus && mpStatus.connected && (
+            <>
+              <div className="text-left whitespace-nowrap">
+                <div className="text-[10px] text-[#38bdf8]">غرفة مباشرة</div>
+                <div className="font-mono-num font-bold text-[#e6f6ff]">
+                  {mpStatus.roomCode} · {mpStatus.playerCount}
+                </div>
+              </div>
+              <div className="w-px h-6 bg-white/12 hidden sm:block" />
+            </>
+          )}
           <div className="text-left whitespace-nowrap">
             <div className="text-[10px] text-[#aeb8b1]">الرصيد</div>
             <div className="font-mono-num font-bold text-[#f4c44e] whitespace-nowrap">{hud.cash.toLocaleString('en-US')} ر</div>
@@ -264,11 +282,51 @@ export function HudOverlay({
             <span className="font-mono-num text-[#aeb8b1] whitespace-nowrap">{hud.odometerKm.toFixed(1)} كم</span>
           </div>
 
-          {/* Active safety / physics indicators (only lit when active) */}
-          <div className="mt-1 flex items-center gap-2 text-[10px] font-mono-num h-3.5">
+          {/* Active safety / physics indicators + 4WD transfer case toggle + manual shifters */}
+          <div className="mt-1.5 flex items-center gap-2 text-[10px] font-mono-num">
             <span className={hud.absActive ? 'text-[#f4c44e] font-bold' : 'text-white/20'}>ABS</span>
             <span className={hud.tcsActive ? 'text-[#56c485] font-bold' : 'text-white/20'}>TCS</span>
             <span className={hud.drifting ? 'text-[#ef833a] font-bold' : 'text-white/20'}>SLIP</span>
+            {hud.is4wdVehicle && onToggleDriveMode && (
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onToggleDriveMode();
+                }}
+                title="تبديل الدفع الرباعي (T)"
+                className={`pointer-events-auto px-1.5 py-0.5 rounded font-bold cursor-pointer ${
+                  hud.driveMode === '4L'
+                    ? 'bg-[#d9ab43] text-[#111712]'
+                    : 'bg-white/10 text-[#cbd2cd] hover:bg-white/20'
+                }`}
+              >
+                {hud.driveMode}
+              </button>
+            )}
+            {hud.transmission === 'manual' && onShiftManual && (
+              <div className="pointer-events-auto flex items-center gap-1">
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={() => onShiftManual(-1)}
+                  aria-label="تنزيل الترس"
+                  className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[#f4efe4] font-bold cursor-pointer"
+                >
+                  −
+                </button>
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={() => onShiftManual(1)}
+                  aria-label="رفع الترس"
+                  className="px-1.5 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[#f4efe4] font-bold cursor-pointer"
+                >
+                  +
+                </button>
+              </div>
+            )}
             <span className="mr-auto text-[#8e9a91]">{hud.slopeDeg}°</span>
           </div>
         </div>

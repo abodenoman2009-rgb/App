@@ -60,6 +60,11 @@ export interface VehicleSpec {
   colors: string[];
   accentColor: string;
   topGear: number;
+  is4wd?: boolean;
+  gearRatios?: number[];
+  finalDrive?: number;
+  peakTorqueNm?: number;
+  peakTorqueRpm?: number;
   driverEyeOffset: [number, number, number];
   cockpitCamOffset: [number, number, number];
   chaseDistance: number;
@@ -151,6 +156,8 @@ export interface PhysicsState {
   slope: number; // pitch radians
   roll: number; // body roll radians
   pitch: number; // body squat/dive radians
+  suspensionHeave: number; // vertical suspension spring offset (m)
+  driveMode: '4H' | '4L' | '2H';
   odometerKm: number;
   grounded: boolean;
   headlightsOn: boolean;
@@ -256,6 +263,8 @@ export interface HudSnapshot {
   areaNameAr: string;
   cameraMode: CameraMode;
   transmission: TransmissionMode;
+  driveMode: '4H' | '4L' | '2H';
+  is4wdVehicle: boolean;
   timeOfDay: TimeOfDay;
   weather: WeatherMode;
   playerX: number;
@@ -264,7 +273,7 @@ export interface HudSnapshot {
   activeMission: ActiveMissionState | null;
   checkpointDistanceM: number | null;
   fpsHint: number;
-  trafficDots: Array<{ x: number; z: number; isRacer?: boolean }>;
+  trafficDots: Array<{ x: number; z: number; isRacer?: boolean; isRemotePlayer?: boolean }>;
   collisionFlash: number;
   refuelAvailable: boolean;
 }

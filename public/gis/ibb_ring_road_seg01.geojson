@@ -1,0 +1,65 @@
+{
+  "type": "FeatureCollection",
+  "name": "ibb_ring_road_seg01_provisional",
+  "metadata": {
+    "city": "Ibb, Yemen",
+    "corridor": "West Ring Road — Segment 01 (West Al-Odain Roundabout to SW Ring)",
+    "crs": "EPSG:4326 (WGS84)",
+    "license": "Open geographic reference alignment (OpenStreetMap / GeoNames / Mapcarta). No restricted Google tiles scraped.",
+    "photogrammetryStatus": "pending_field_photos",
+    "disclaimer": "Individual shop names, logos, and facade proportions are provisional regional Yemeni PBR reconstructions awaiting real field photography / calibrated driving video frames."
+  },
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "ring_seg01_centerline",
+        "nameAr": "المقطع 01: الدائري الغربي - إب",
+        "nameEn": "Ring Road Segment 01 Centerline",
+        "widthM": 14.0,
+        "lanes": 4,
+        "speedLimitKmh": 90,
+        "status": "reconstructed_provisional_facades"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [44.156188, 13.966207],
+          [44.156188, 13.965102],
+          [44.156258, 13.963930],
+          [44.156409, 13.962737],
+          [44.156655, 13.961570],
+          [44.157007, 13.960476],
+          [44.157478, 13.959500],
+          [44.158081, 13.958689]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "junction_odain_west",
+        "nameAr": "جولة غرب العدين",
+        "type": "roundabout",
+        "reference": "Mapcarta / OSM Al-Adin corridor"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [44.156188, 13.966207]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "junction_ring_sw",
+        "nameAr": "الدائري الجنوبي الغربي (محور الملعب وجامعة إب)",
+        "type": "junction",
+        "reference": "Ibb Ring Road western curve"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [44.158081, 13.958689]
+      }
+    }
+  ]
+}

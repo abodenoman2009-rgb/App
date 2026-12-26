@@ -32,6 +32,8 @@ import { buildIbbWorld, type BuiltWorld } from './worldBuilder';
 import { EngineAudio } from './audio';
 import { getMobileProfile } from './mobileOptimization';
 import { taizCenterXAtZ } from './gis/taizStreetData';
+import { sampleRingSeg01 } from './gis/ringRoadData';
+import type { RemotePlayerState } from './multiplayerClient';
 
 export interface EngineCallbacks {
   onHudUpdate: (snap: HudSnapshot) => void;
@@ -59,6 +61,42 @@ interface PedestrianAgent {
   endZ: number;
   phase: number;
   speed: number;
+}
+
+interface RemotePlayerVisual {
+  vehicle: BuiltVehicle;
+  label: THREE.Sprite;
+  labelTex: THREE.CanvasTexture;
+  vehicleId: VehicleId;
+  targetX: number;
+  targetY: number;
+  targetZ: number;
+  targetHeading: number;
+  speed: number;
+}
+
+function makeCallsignSprite(name: string): { sprite: THREE.Sprite; tex: THREE.CanvasTexture } {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 64;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = 'rgba(14, 22, 18, 0.85)';
+  ctx.fillRect(10, 8, 236, 48);
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(10, 8, 236, 48);
+  ctx.fillStyle = '#f4f8fa';
+  ctx.font = 'bold 26px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(name.slice(0, 18), 128, 33);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(4.4, 1.1, 1);
+  sprite.position.set(0, 2.85, 0);
+  return { sprite, tex };
 }
 
 const _vecA = new THREE.Vector3();
@@ -113,6 +151,7 @@ export class IbbEngine {
   private checkpointPillar: THREE.Mesh;
 
   private trafficAgents: TrafficAgent[] = [];
+  private remotePlayers = new Map<string, RemotePlayerVisual>();
   private pedestrians: PedestrianAgent[] = [];
   private rainPoints: THREE.Points;
   private rainPositions: Float32Array;
@@ -159,6 +198,11 @@ export class IbbEngine {
     }
     if (this.inspectView === 'taiz_driver') {
       this.physics = createInitialPhysicsState(taizCenterXAtZ(36) - 4.4, 36, Math.PI - 0.092);
+      this.cameraMode = 'cockpit';
+    } else if (this.inspectView === 'ring_seg01_driver') {
+      const s = sampleRingSeg01(0.18);
+      // Right-hand lane heading south along West Ring Road Segment 01
+      this.physics = createInitialPhysicsState(s.x + s.nx * 3.4, s.z + s.nz * 3.4, Math.PI + s.headingRad);
       this.cameraMode = 'cockpit';
     }
 
@@ -656,16 +700,20 @@ export class IbbEngine {
   public startMode(modeId: GameModeId): void {
     this.lastMissionSeed += 1;
     this.activeMission = createMissionForMode(modeId, this.lastMissionSeed);
-    this.physics =
-      this.inspectView === 'taiz_driver'
-        ? createInitialPhysicsState(taizCenterXAtZ(36) - 4.4, 36, Math.PI - 0.092)
-        : modeId === 'mountain'
+    if (this.inspectView === 'taiz_driver') {
+      this.physics = createInitialPhysicsState(taizCenterXAtZ(36) - 4.4, 36, Math.PI - 0.092);
+      this.cameraMode = 'cockpit';
+    } else if (this.inspectView === 'ring_seg01_driver') {
+      const s = sampleRingSeg01(0.18);
+      this.physics = createInitialPhysicsState(s.x + s.nx * 3.4, s.z + s.nz * 3.4, Math.PI + s.headingRad);
+      this.cameraMode = 'cockpit';
+    } else {
+      this.physics =
+        modeId === 'mountain'
           ? createInitialPhysicsState(195, 32, -Math.PI / 2)
           : modeId === 'street_race' || modeId === 'multiplayer'
             ? createInitialPhysicsState(-15, -245, Math.PI / 2)
             : createInitialPhysicsState(-62, 5.2, -Math.PI / 2);
-    if (this.inspectView === 'taiz_driver') {
-      this.cameraMode = 'cockpit';
     }
 
     this.playerVehicle.root.position.set(this.physics.x, this.physics.y + 0.16, this.physics.z);
@@ -735,6 +783,96 @@ export class IbbEngine {
     }
   }
 
+  public toggleDriveMode(): void {
+    const spec = VEHICLE_SPECS[this.currentVehicleId];
+    if (!spec.is4wd) return;
+    this.physics.driveMode = this.physics.driveMode === '4L' ? '4H' : '4L';
+  }
+
+  public shiftManual(dir: 1 | -1): void {
+    if (dir === 1) this.input.shiftUp = true;
+    else this.input.shiftDown = true;
+  }
+
+  public getPlayerTransform(): {
+    x: number;
+    y: number;
+    z: number;
+    heading: number;
+    speed: number;
+    gear: number;
+    vehicleId: VehicleId;
+    color: string;
+  } {
+    return {
+      x: this.physics.x,
+      y: this.physics.y,
+      z: this.physics.z,
+      heading: this.physics.heading,
+      speed: this.physics.speed,
+      gear: this.physics.gear,
+      vehicleId: this.currentVehicleId,
+      color: this.currentColor,
+    };
+  }
+
+  public upsertRemotePlayer(p: RemotePlayerState): void {
+    const existing = this.remotePlayers.get(p.id);
+    if (existing && existing.vehicleId === p.vehicleId) {
+      existing.targetX = p.x;
+      existing.targetY = p.y;
+      existing.targetZ = p.z;
+      existing.targetHeading = p.heading;
+      existing.speed = p.speed;
+      return;
+    }
+    if (existing) {
+      this.removeRemotePlayer(p.id);
+    }
+    const spec = VEHICLE_SPECS[p.vehicleId] || VEHICLE_SPECS.land_cruiser_2006;
+    const v = buildVehicleModel(
+      spec,
+      p.color || spec.defaultColor,
+      this.textures.contactShadow,
+      this.textures.dashboardTex,
+      false,
+      this.isSoftwareGl,
+      this.textures.woodGrainTex
+    );
+    const { sprite, tex } = makeCallsignSprite(p.name || 'سائق');
+    v.root.add(sprite);
+    v.root.position.set(p.x, p.y + 0.16, p.z);
+    v.root.rotation.y = p.heading;
+    this.scene.add(v.root);
+    this.remotePlayers.set(p.id, {
+      vehicle: v,
+      label: sprite,
+      labelTex: tex,
+      vehicleId: spec.id,
+      targetX: p.x,
+      targetY: p.y,
+      targetZ: p.z,
+      targetHeading: p.heading,
+      speed: p.speed,
+    });
+  }
+
+  public removeRemotePlayer(id: string): void {
+    const rp = this.remotePlayers.get(id);
+    if (!rp) return;
+    this.scene.remove(rp.vehicle.root);
+    rp.labelTex.dispose();
+    (rp.label.material as THREE.SpriteMaterial).dispose();
+    rp.vehicle.dispose();
+    this.remotePlayers.delete(id);
+  }
+
+  public clearRemotePlayers(): void {
+    for (const id of Array.from(this.remotePlayers.keys())) {
+      this.removeRemotePlayer(id);
+    }
+  }
+
   public setTouchInput(partial: Partial<Pick<InputState, 'touchThrottle' | 'touchBrake' | 'touchSteer' | 'handbrake'>>): void {
     Object.assign(this.input, partial);
   }
@@ -779,6 +917,7 @@ export class IbbEngine {
     if (k === 'q' || k === 'control') this.input.shiftDown = true;
     if (k === 'c') this.cycleCamera();
     if (k === 'l') this.toggleHeadlights();
+    if (k === 't') this.toggleDriveMode();
     if (k === 'r') this.resetVehiclePosition();
     if (k === 'f' && isPointNearFuelStation(this.physics.x, this.physics.z)) {
       this.refuelAndRepair();
@@ -886,8 +1025,16 @@ export class IbbEngine {
   }
 
   private updateChunks(): void {
-    const px = this.inspectView?.startsWith('taiz_') ? taizCenterXAtZ(96) : this.physics.x;
-    const pz = this.inspectView?.startsWith('taiz_') ? 96 : this.physics.z;
+    const px = this.inspectView?.startsWith('taiz_')
+      ? taizCenterXAtZ(96)
+      : this.inspectView?.startsWith('ring_seg01_')
+        ? -238
+        : this.physics.x;
+    const pz = this.inspectView?.startsWith('taiz_')
+      ? 96
+      : this.inspectView?.startsWith('ring_seg01_')
+        ? 108
+        : this.physics.z;
     const maxDist = getMobileProfile(this.quality).chunkStreamingRadiusM;
     this.world.chunkGroups.forEach((cg, key) => {
       const [cx, cz] = key.split('_').map(Number);
@@ -898,7 +1045,7 @@ export class IbbEngine {
   }
 
   private updateCamera(dt: number): void {
-    if (this.inspectView && this.inspectView !== 'taiz_driver') {
+    if (this.inspectView && this.inspectView !== 'taiz_driver' && this.inspectView !== 'ring_seg01_driver') {
       if (this.inspectView === 'taiz_street') {
         this.camera.fov = 58;
         this.camera.updateProjectionMatrix();
@@ -925,6 +1072,30 @@ export class IbbEngine {
         this.camera.updateProjectionMatrix();
         this.camera.position.set(66, 56, 26);
         this.camera.lookAt(taizCenterXAtZ(96), 4, 96);
+        return;
+      }
+      if (this.inspectView === 'ring_seg01_street') {
+        const s = sampleRingSeg01(0.18);
+        const look = sampleRingSeg01(0.72);
+        this.camera.fov = 56;
+        this.camera.updateProjectionMatrix();
+        this.camera.position.set(s.x + s.nx * 4.2, s.y + 3.4, s.z + s.nz * 4.2);
+        this.camera.lookAt(look.x + look.nx * 1.4, look.y + 4.4, look.z + look.nz * 1.4);
+        return;
+      }
+      if (this.inspectView === 'ring_seg01_aerial') {
+        const mid = sampleRingSeg01(0.5);
+        this.camera.fov = 54;
+        this.camera.updateProjectionMatrix();
+        this.camera.position.set(mid.x - 62, mid.y + 52, mid.z - 68);
+        this.camera.lookAt(mid.x, mid.y + 3.5, mid.z + 18);
+        return;
+      }
+      if (this.inspectView === 'stadium_aerial') {
+        this.camera.fov = 52;
+        this.camera.updateProjectionMatrix();
+        this.camera.position.set(-48, 56, 152);
+        this.camera.lookAt(-108, 2.5, 215);
         return;
       }
     }
@@ -1064,11 +1235,12 @@ export class IbbEngine {
         this.audio.playImpact(res.impactStrength);
       }
 
-      // Apply vehicle transforms & articulated parts (flush on elevated basalt road ribbon +0.16m)
+      // Apply vehicle transforms, suspension heave & articulated parts (flush on elevated basalt road ribbon +0.16m)
       this.playerVehicle.root.position.set(this.physics.x, this.physics.y + 0.16, this.physics.z);
       this.playerVehicle.root.rotation.order = 'YXZ';
       this.playerVehicle.root.rotation.y = this.physics.heading;
       this.playerVehicle.root.rotation.x = this.physics.slope;
+      this.playerVehicle.bodyGroup.position.y = this.physics.suspensionHeave;
       this.playerVehicle.bodyGroup.rotation.x = this.physics.pitch;
       this.playerVehicle.bodyGroup.rotation.z = this.physics.roll;
       this.playerVehicle.frontLeftPivot.rotation.y = this.physics.steerAngle;
@@ -1108,6 +1280,20 @@ export class IbbEngine {
     // Traffic, pedestrians, signals & rain
     if (this.screenState !== 'paused') {
       this.updateTraffic(rawDt, elapsed);
+      // Smoothly interpolate connected remote multiplayer vehicles
+      const rpLerp = 1 - Math.exp(-10 * rawDt);
+      for (const rp of this.remotePlayers.values()) {
+        rp.vehicle.root.position.x += (rp.targetX - rp.vehicle.root.position.x) * rpLerp;
+        rp.vehicle.root.position.y += (rp.targetY + 0.16 - rp.vehicle.root.position.y) * rpLerp;
+        rp.vehicle.root.position.z += (rp.targetZ - rp.vehicle.root.position.z) * rpLerp;
+        let dh = rp.targetHeading - rp.vehicle.root.rotation.y;
+        while (dh > Math.PI) dh -= Math.PI * 2;
+        while (dh < -Math.PI) dh += Math.PI * 2;
+        rp.vehicle.root.rotation.y += dh * rpLerp;
+        for (const w of rp.vehicle.wheels) {
+          w.rotation.x -= rp.speed * rawDt * 2.1;
+        }
+      }
       if (this.checkpointBeacon.visible) {
         this.checkpointRing.rotation.z = elapsed * 1.4;
         this.checkpointRing.position.y = 1.6 + Math.sin(elapsed * 3) * 0.45;
@@ -1138,7 +1324,11 @@ export class IbbEngine {
     this.hudAccum += rawDt;
     if (this.hudAccum >= 0.1 && this.screenState === 'playing') {
       this.hudAccum = 0;
-      const trafficDots = this.trafficAgents.map((a) => ({ x: a.x, z: a.z, isRacer: a.isRacer }));
+      const trafficDots: Array<{ x: number; z: number; isRacer?: boolean; isRemotePlayer?: boolean }> =
+        this.trafficAgents.map((a) => ({ x: a.x, z: a.z, isRacer: a.isRacer }));
+      for (const rp of this.remotePlayers.values()) {
+        trafficDots.push({ x: rp.vehicle.root.position.x, z: rp.vehicle.root.position.z, isRemotePlayer: true });
+      }
       _vecC.set(this.physics.x, this.physics.y, this.physics.z);
       this.callbacks.onHudUpdate({
         speedKmh: Math.round(Math.abs(this.physics.speed) * 3.6),
@@ -1157,6 +1347,8 @@ export class IbbEngine {
         areaNameAr: getAreaNameAr(this.physics.x, this.physics.z),
         cameraMode: this.cameraMode,
         transmission: this.transmission,
+        driveMode: VEHICLE_SPECS[this.currentVehicleId].is4wd ? this.physics.driveMode : '2H',
+        is4wdVehicle: Boolean(VEHICLE_SPECS[this.currentVehicleId].is4wd),
         timeOfDay: this.timeOfDay,
         weather: this.weather,
         playerX: this.physics.x,
@@ -1189,6 +1381,7 @@ export class IbbEngine {
     document.removeEventListener('visibilitychange', this.handleWindowBlur);
     this.audio.dispose();
     this.playerVehicle?.dispose();
+    this.clearRemotePlayers();
     this.trafficAgents.forEach((a) => a.vehicle.dispose());
     this.world.dispose();
     this.textures.dispose();

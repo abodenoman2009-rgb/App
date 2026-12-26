@@ -28,6 +28,8 @@ export function createInitialPhysicsState(
     slope: 0,
     roll: 0,
     pitch: 0,
+    suspensionHeave: 0,
+    driveMode: '4H',
     odometerKm: 0,
     grounded: true,
     headlightsOn: false,
@@ -38,6 +40,12 @@ export function createInitialPhysicsState(
     throttle: 0,
     lastImpact: 0,
   };
+}
+
+export function engineTorqueFactor(rpm: number, peakRpm = 3200): number {
+  const norm = (rpm - peakRpm) / 2800;
+  // Broad inline-6 low-end torque plateau tapering smoothly past redline
+  return clamp(1.0 - 0.36 * norm * norm, 0.58, 1.0);
 }
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -126,9 +134,25 @@ export function stepVehiclePhysics(
   const slopeAngle = Math.atan2(yFront - yBack, 4.4);
   state.slope = state.slope + (slopeAngle - state.slope) * (1 - Math.exp(-10 * dt));
 
-  // Fuel check
+  // Fuel & 4WD transfer case check
   const hasFuel = state.fuel > 0.05;
-  const maxSpeedMs = (spec.maxSpeedKmh / 3.6) * (state.damage > 75 ? 0.72 : 1.0);
+  const isLowRange = Boolean(spec.is4wd) && state.driveMode === '4L';
+  const lowRangeMul = isLowRange ? 2.15 : 1.0;
+  const maxSpeedMs =
+    (spec.maxSpeedKmh / 3.6) *
+    (state.damage > 75 ? 0.72 : 1.0) *
+    (isLowRange ? 0.42 : 1.0);
+  const gearRatios = spec.gearRatios;
+  const torqueMul = engineTorqueFactor(state.rpm, spec.peakTorqueRpm || 3400);
+  const getGearRatioFactor = (g: number): number => {
+    if (g === -1) return 1.48 * lowRangeMul;
+    if (gearRatios && gearRatios.length >= 1) {
+      const idx = clamp(g - 1, 0, gearRatios.length - 1);
+      // Normalize against 3rd/4th gear reference so vehicles feel lively & authentic
+      return clamp((gearRatios[idx] / 2.35) * lowRangeMul, 0.58, 3.6);
+    }
+    return (1 + (spec.topGear - Math.max(1, g)) * 0.14) * lowRangeMul;
+  };
 
   // Determine reverse vs forward braking intent
   let driveForce = 0;
@@ -146,7 +170,7 @@ export function stepVehiclePhysics(
       state.gear = -1;
       state.reversing = true;
       if (hasFuel) {
-        driveForce = -spec.engineForce * 0.48 * brakeIn;
+        driveForce = -spec.engineForce * 0.5 * brakeIn * torqueMul * (isLowRange ? 1.55 : 1.0);
       }
     } else if (brakeIn > 0 && isMovingForward) {
       state.braking = true;
@@ -155,17 +179,16 @@ export function stepVehiclePhysics(
       state.braking = true;
       brakingForce = spec.brakeForce * throttleIn;
     } else {
-      state.gear = computeAutoGear(speedKmh, spec.topGear, false);
+      state.gear = computeAutoGear(isLowRange ? speedKmh * 2.1 : speedKmh, spec.topGear, false);
       if (hasFuel && throttleIn > 0) {
-        const gearRatio = 1 + (spec.topGear - Math.max(1, state.gear)) * 0.14;
-        driveForce = spec.engineForce * throttleIn * gearRatio;
+        driveForce = spec.engineForce * throttleIn * getGearRatioFactor(state.gear) * torqueMul;
       }
     }
   } else {
-    // Manual gear torque
+    // Manual gear torque with authentic H151F-style gear ratios
     if (state.gear === -1) {
       state.reversing = true;
-      if (hasFuel && throttleIn > 0) driveForce = -spec.engineForce * 0.5 * throttleIn;
+      if (hasFuel && throttleIn > 0) driveForce = -spec.engineForce * 0.55 * throttleIn * torqueMul * (isLowRange ? 1.55 : 1.0);
       if (brakeIn > 0) {
         state.braking = true;
         brakingForce = spec.brakeForce * brakeIn;
@@ -176,10 +199,12 @@ export function stepVehiclePhysics(
         brakingForce = spec.brakeForce * brakeIn;
       }
     } else {
-      const idealGear = computeAutoGear(Math.max(0, speedKmh), spec.topGear, false);
+      const idealGear = computeAutoGear(isLowRange ? Math.max(0, speedKmh * 2.1) : Math.max(0, speedKmh), spec.topGear, false);
       const mismatch = Math.abs(state.gear - idealGear);
-      const eff = clamp(1 - mismatch * 0.22, 0.35, 1.05);
-      if (hasFuel && throttleIn > 0) driveForce = spec.engineForce * throttleIn * eff;
+      const eff = clamp(1 - mismatch * 0.19, 0.42, 1.05);
+      if (hasFuel && throttleIn > 0) {
+        driveForce = spec.engineForce * throttleIn * getGearRatioFactor(state.gear) * torqueMul * eff;
+      }
       if (brakeIn > 0) {
         state.braking = true;
         brakingForce = spec.brakeForce * brakeIn;
@@ -193,8 +218,9 @@ export function stepVehiclePhysics(
     brakingForce = Math.max(brakingForce, spec.brakeForce * 0.85);
   }
 
-  // Traction Control (TCS) on steep wet roads
-  const maxTireTraction = spec.mass * GRAVITY * 0.92 * surfaceGrip;
+  // Traction Control (TCS) on steep wet roads (boosted grip for 4WD / 4L on Jabal Ba'dan!)
+  const fourWdGripBonus = spec.is4wd ? (isLowRange ? 1.24 : 1.12) : 1.0;
+  const maxTireTraction = spec.mass * GRAVITY * 0.92 * surfaceGrip * fourWdGripBonus;
   if (Math.abs(driveForce) > maxTireTraction * 1.12 && absSpeed < 18) {
     state.tcsActive = true;
     driveForce = Math.sign(driveForce) * maxTireTraction * 1.04;
@@ -203,7 +229,6 @@ export function stepVehiclePhysics(
   // ABS pulse modulation during hard braking on slippery roads
   if (brakingForce > maxTireTraction * 0.88 && absSpeed > 4.5) {
     state.absActive = true;
-    // Modulate slightly so wheels retain steering authority
     brakingForce = Math.min(brakingForce, maxTireTraction * 1.05);
   }
 
@@ -300,12 +325,15 @@ export function stepVehiclePhysics(
   const targetRpm = state.gear === 0 ? 900 + throttleIn * 4500 : 880 + speedRatio * 5450 + throttleIn * 420;
   state.rpm += (targetRpm - state.rpm) * (1 - Math.exp(-10 * dt));
 
-  // Body pitch/roll weight transfer
+  // Body pitch/roll weight transfer & gentle terrain suspension heave
   const accel = (state.speed - prevSpeed) / dt;
   const targetPitch = clamp(-accel * 0.0085, -0.075, 0.075);
   const targetRoll = clamp(state.steerAngle * state.speed * 0.011, -0.095, 0.095);
   state.pitch += (targetPitch - state.pitch) * (1 - Math.exp(-8 * dt));
   state.roll += (targetRoll - state.roll) * (1 - Math.exp(-8 * dt));
+  const roadRipple = Math.sin(state.odometerKm * 950) * (offRoad ? 0.048 : 0.012) * Math.min(1, absSpeed / 12);
+  const targetHeave = clamp(roadRipple + (targetY - state.y) * 0.25, -0.09, 0.09);
+  state.suspensionHeave += (targetHeave - state.suspensionHeave) * (1 - Math.exp(-12 * dt));
 
   // Collision checks against city buildings
   let impactStrength = 0;
@@ -340,18 +368,31 @@ export function stepVehiclePhysics(
       }
       const cosF = Math.cos(b.rotationY);
       const sinF = Math.sin(b.rotationY);
-      state.x += pushLx * cosF - pushLz * sinF;
-      state.z += pushLx * sinF + pushLz * cosF;
+      const pushX = pushLx * cosF - pushLz * sinF;
+      const pushZ = pushLx * sinF + pushLz * cosF;
+      state.x += pushX;
+      state.z += pushZ;
 
-      const hitSpeed = Math.abs(state.speed);
-      if (hitSpeed > 2.2) {
-        impactStrength = clamp(hitSpeed / 22, 0.15, 1.0);
+      // Normal-impulse sliding collision response (preserves glancing slide instead of bouncy box reversal!)
+      const pLen = Math.hypot(pushX, pushZ) || 1;
+      const wnx = pushX / pLen;
+      const wnz = pushZ / pLen;
+      const vnx = -Math.sin(state.heading) * state.speed;
+      const vnz = -Math.cos(state.heading) * state.speed;
+      const normalVel = -(vnx * wnx + vnz * wnz); // > 0 when driving into wall
+      if (normalVel > 1.8) {
+        impactStrength = clamp(normalVel / 22, 0.12, 1.0);
         collidedBuildingId = b.id;
         state.damage = clamp(state.damage + impactStrength * 14, 0, 100);
         state.lastImpact = impactStrength;
       }
-      state.speed *= -0.28;
-      state.lateralSpeed *= 0.2;
+      if (normalVel > 0) {
+        // Subtract normal component and apply modest wall friction
+        const tangentRatio = clamp(1 - (normalVel / Math.max(2, Math.abs(state.speed))) * 0.85, 0.18, 0.92);
+        state.speed *= tangentRatio;
+        if (Math.abs(state.speed) < 0.8) state.speed = -0.5;
+      }
+      state.lateralSpeed *= 0.25;
       break;
     }
   }

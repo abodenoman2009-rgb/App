@@ -19,6 +19,9 @@ import type {
 import { TitleOverlay } from './components/TitleOverlay';
 import { HudOverlay } from './components/HudOverlay';
 import { GarageModal, MissionResultModal, ModesModal, PauseSettingsModal } from './components/GameModals';
+import { Google3DTilesView } from './components/Google3DTilesView';
+import { MultiplayerClient, type MultiplayerSnapshot } from './game/multiplayerClient';
+import type { G3DLandmarkId } from './game/geospatialDrive';
 
 const INITIAL_HUD: HudSnapshot = {
   speedKmh: 0,
@@ -37,6 +40,8 @@ const INITIAL_HUD: HudSnapshot = {
   areaNameAr: 'شارع العدين',
   cameraMode: 'chase',
   transmission: 'auto',
+  driveMode: '4H',
+  is4wdVehicle: true,
   timeOfDay: 'morning',
   weather: 'mist',
   playerX: -62,
@@ -63,6 +68,34 @@ export default function App() {
   const [hud, setHud] = useState<HudSnapshot>({ ...INITIAL_HUD, cash: saveRef.current.cash });
   const [summary, setSummary] = useState<MissionSummary | null>(null);
   const [currentMode, setCurrentMode] = useState<GameModeId>('free_roam');
+  const [engineMode, setEngineMode] = useState<'local' | 'google3d'>(() => {
+    if (typeof window === 'undefined') return 'local';
+    return new URLSearchParams(window.location.search).get('engine') === 'google3d' ? 'google3d' : 'local';
+  });
+  const [g3dSpot, setG3dSpot] = useState<G3DLandmarkId>(() => {
+    if (typeof window === 'undefined') return 'center';
+    const s = new URLSearchParams(window.location.search).get('spot');
+    if (s === 'center' || s === 'taiz' || s === 'ring' || s === 'university' || s === 'baadan') return s;
+    return 'center';
+  });
+  const [g3dCam, setG3dCam] = useState<'chase' | 'driver' | 'aerial'>(() => {
+    if (typeof window === 'undefined') return 'aerial';
+    const c = new URLSearchParams(window.location.search).get('cam');
+    if (c === 'chase' || c === 'driver' || c === 'aerial') return c;
+    return 'aerial';
+  });
+  const [quotaExceeded, setQuotaExceeded] = useState(false);
+  const mpRef = useRef<MultiplayerClient | null>(null);
+  const [mpStatus, setMpStatus] = useState<MultiplayerSnapshot>({
+    connected: false,
+    roomCode: null,
+    selfId: '',
+    hostId: null,
+    status: 'disconnected',
+    playerCount: 0,
+    standings: [],
+    lastError: null,
+  });
 
   const updateSave = useCallback((updater: (prev: SaveData) => SaveData) => {
     setSave((prev) => {
@@ -85,8 +118,15 @@ export default function App() {
     document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
   }, [save.language]);
 
-  // Mount Three.js engine once cleanly
   useEffect(() => {
+    const onQuota = () => setQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', onQuota);
+    return () => window.removeEventListener('gmp-quota-exceeded', onQuota);
+  }, []);
+
+  // Mount Three.js engine cleanly when local PBR simulator mode is active
+  useEffect(() => {
+    if (engineMode !== 'local') return;
     const container = mountRef.current;
     if (!container) return;
 
@@ -109,6 +149,9 @@ export default function App() {
           setSummary(res);
           setScreen('gameover');
           engineRef.current?.setScreenState('gameover');
+          if (res.success && mpRef.current?.getSnapshot().connected) {
+            mpRef.current.sendRaceFinish(res.durationSec);
+          }
         },
       },
       initialSave.selectedVehicle,
@@ -120,18 +163,52 @@ export default function App() {
     engine.setCash(initialSave.cash);
     engineRef.current = engine;
 
-    // Support ?autostart=1 to jump straight into driving
+    const mp = new MultiplayerClient({
+      onStatusChange: (snap) => setMpStatus(snap),
+      onRemoteUpsert: (p) => engineRef.current?.upsertRemotePlayer(p),
+      onRemoteRemove: (id) => engineRef.current?.removeRemotePlayer(id),
+      onRaceStarted: () => {
+        setModal('none');
+        setSummary(null);
+        setScreen('playing');
+        engineRef.current?.startMode('street_race');
+        engineRef.current?.setScreenState('playing');
+      },
+    });
+    mpRef.current = mp;
+
+    // Periodic player state sync (~15Hz) when connected to a real room
+    const syncTimer = window.setInterval(() => {
+      const curMp = mpRef.current;
+      const curEng = engineRef.current;
+      if (!curMp || !curEng || !curMp.getSnapshot().connected) return;
+      curMp.sendState(curEng.getPlayerTransform());
+    }, 75);
+
+    // Support ?autostart=1 and ?mp_room=CODE&mp_name=NAME
     const params = new URLSearchParams(window.location.search);
     if (params.get('autostart') === '1') {
       setScreen('playing');
       engine.setScreenState('playing');
     }
+    const mpRoom = params.get('mp_room');
+    if (mpRoom) {
+      const t = engine.getPlayerTransform();
+      mp.connectAndJoin({
+        roomCode: mpRoom,
+        playerName: params.get('mp_name') || 'سائق إب',
+        ...t,
+      });
+    }
 
     return () => {
+      window.clearInterval(syncTimer);
+      mp.disconnect();
+      mpRef.current = null;
       engine.dispose();
       engineRef.current = null;
     };
-  }, [updateSave]);
+  }, [updateSave, engineMode]);
 
   const handleStart = useCallback(() => {
     (document.activeElement as HTMLElement | null)?.blur?.();
@@ -277,8 +354,69 @@ export default function App() {
     save.showTouchControls === 'on' ||
     (save.showTouchControls === 'auto' && typeof window !== 'undefined' && window.innerWidth < 768);
 
+  if (engineMode === 'google3d') {
+    return (
+      <main className="relative w-full h-full overflow-hidden bg-[#14201b]">
+        {quotaExceeded && (
+          <div className="fixed top-0 inset-x-0 z-50 bg-amber-50 border-b border-amber-300 text-amber-950 px-4 py-2 text-xs sm:text-sm flex items-center justify-between gap-3">
+            <span>
+              Notice: Free demo Maps API quota has been reached for this project. Attach your own billing-enabled Google Cloud API key to continue streaming live 3D tiles.{' '}
+              <a
+                href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline font-semibold"
+              >
+                Learn more
+              </a>
+            </span>
+            <button
+              type="button"
+              onClick={() => setQuotaExceeded(false)}
+              className="px-2 py-0.5 rounded bg-amber-200 hover:bg-amber-300 font-bold text-xs cursor-pointer shrink-0"
+            >
+              إغلاق
+            </button>
+          </div>
+        )}
+        <Google3DTilesView
+          initialSpot={g3dSpot}
+          initialCam={g3dCam}
+          transmission={save.transmission}
+          onExitToLocal={() => {
+            setEngineMode('local');
+            setScreen('title');
+          }}
+        />
+      </main>
+    );
+  }
+
   return (
     <main className="relative w-full h-full overflow-hidden bg-[#0e1410]">
+      {quotaExceeded && (
+        <div className="fixed top-0 inset-x-0 z-50 bg-amber-50 border-b border-amber-300 text-amber-950 px-4 py-2 text-xs sm:text-sm flex items-center justify-between gap-3">
+          <span>
+            Notice: Free demo Maps API quota has been reached for this project.{' '}
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline font-semibold"
+            >
+              Learn more
+            </a>
+          </span>
+          <button
+            type="button"
+            onClick={() => setQuotaExceeded(false)}
+            className="px-2 py-0.5 rounded bg-amber-200 hover:bg-amber-300 font-bold text-xs cursor-pointer shrink-0"
+          >
+            إغلاق
+          </button>
+        </div>
+      )}
+
       {/* Dedicated isolated WebGL canvas container (never torn down on HUD updates) */}
       <div
         ref={mountRef}
@@ -296,6 +434,11 @@ export default function App() {
           onStart={handleStart}
           onOpenGarage={() => setModal('garage')}
           onOpenModes={() => setModal('modes')}
+          onOpenGoogle3D={() => {
+            setG3dSpot('center');
+            setG3dCam('aerial');
+            setEngineMode('google3d');
+          }}
         />
       )}
 
@@ -305,9 +448,12 @@ export default function App() {
           hud={hud}
           muted={save.muted}
           showTouchControls={showTouch}
+          mpStatus={mpStatus}
           onCycleCamera={() => engineRef.current?.cycleCamera()}
           onToggleLights={() => engineRef.current?.toggleHeadlights()}
           onToggleMute={() => handleAudio(save.masterVolume, save.engineVolume, !save.muted)}
+          onToggleDriveMode={() => engineRef.current?.toggleDriveMode()}
+          onShiftManual={(dir) => engineRef.current?.shiftManual(dir)}
           onOpenGarage={() => setModal('garage')}
           onOpenModes={() => setModal('modes')}
           onPause={() => {
@@ -340,8 +486,23 @@ export default function App() {
       {/* Game Modes Modal */}
       {modal === 'modes' && (
         <ModesModal
+          mpStatus={mpStatus}
           onClose={() => setModal('none')}
           onStartMode={handleStartMode}
+          onJoinRoom={(roomCode, playerName) => {
+            const eng = engineRef.current;
+            const mp = mpRef.current;
+            if (!eng || !mp) return;
+            const t = eng.getPlayerTransform();
+            mp.connectAndJoin({ roomCode, playerName, ...t });
+            setScreen('playing');
+            eng.setScreenState('playing');
+          }}
+          onLeaveRoom={() => {
+            mpRef.current?.disconnect();
+            engineRef.current?.clearRemotePlayers();
+          }}
+          onStartMpRace={() => mpRef.current?.sendStartRace()}
           onStartCustomRoute={(nodeIds) => {
             (document.activeElement as HTMLElement | null)?.blur?.();
             setCurrentMode('custom_race');

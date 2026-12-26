@@ -259,6 +259,14 @@ export function buildVehicleModel(
       clearcoat: 0.9,
     })
   );
+  const consoleWoodMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: woodGrainTex ? 0xa58468 : 0x452512,
+      map: woodGrainTex || null,
+      roughness: 0.72,
+      metalness: 0.04,
+    })
+  );
 
   const w = spec.width;
   const l = spec.length;
@@ -561,30 +569,72 @@ export function buildVehicleModel(
   exhaust.position.set(w * 0.32, clearance + 0.01, l * 0.44);
   bodyGroup.add(exhaust);
 
-  // Full 3D Cockpit Interior (Walnut wood-grain console, Optitron gauge cluster, 4-spoke steering wheel, seats!)
+  // Full 3D Cockpit Interior (Dark leather dash pad, mahogany wood-grain center stack, Optitron gauges, 5-speed + 4WD levers!)
+  // NOTE: makeLowerSuvHull/SedanHull bevelSize = 0.09 puts hull top at clearance + chassisH + 0.15; keep cabin trim cleanly above it!
   const dashZ = spec.bodyStyle === 'truck' ? -l * 0.38 : spec.bodyStyle === 'minibus' ? -l * 0.32 : -0.68;
-  const dashY = clearance + chassisH + 0.14;
-  // Dark interior cabin deck & trim covering the lower hull top face cleanly
-  const cabinDeck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w * 0.82, 0.06, 1.55)), interiorLeatherMat);
-  cabinDeck.position.set(0, dashY - 0.04, dashZ + 0.65);
-  const dash = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w * 0.8, 0.28, 0.44)), interiorLeatherMat);
-  dash.position.set(0, dashY, dashZ);
-  const woodStrip = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w * 0.78, 0.09, 0.05)), woodMat);
-  woodStrip.position.set(0, dashY + 0.02, dashZ + 0.22);
-  const centerConsole = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.32, 0.24, 0.78)), woodMat);
-  centerConsole.position.set(0, dashY - 0.14, dashZ + 0.48);
-  const shifter = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.016, 0.02, 0.18, 8)), trimDarkMat);
-  shifter.position.set(-0.04, dashY + 0.04, dashZ + 0.44);
-  const shifterKnob = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.034, 10, 10)), woodMat);
-  shifterKnob.position.set(-0.04, dashY + 0.14, dashZ + 0.44);
-  bodyGroup.add(cabinDeck, dash, woodStrip, centerConsole, shifter, shifterKnob);
+  const dashY = clearance + chassisH + 0.23;
+  const cabinDarkMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x1d1b18, roughness: 0.9, metalness: 0.03 }));
+  const cabinTrimMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x2b2723, roughness: 0.85, metalness: 0.04 }));
+  const ventMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x101214, roughness: 0.72, metalness: 0.3 }));
+
+  // Opaque dark charcoal cabin trim deck spanning strictly inside the greenhouse (hides solid hull top from cockpit camera!)
+  const cabinDeck = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w * 0.82, 0.06, 1.85)), cabinDarkMat);
+  cabinDeck.position.set(0, clearance + chassisH + 0.165, dashZ + 0.76);
+  const lowerFirewall = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w * 0.82, 0.26, 0.16)), cabinDarkMat);
+  lowerFirewall.position.set(0, dashY - 0.05, dashZ - 0.14);
+  const dash = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w * 0.82, 0.22, 0.44)), cabinTrimMat);
+  dash.position.set(0, dashY + 0.03, dashZ);
+  const dashTopCowl = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.56, 0.09, 0.32)), interiorLeatherMat);
+  dashTopCowl.position.set(spec.driverEyeOffset[0], dashY + 0.15, dashZ + 0.06);
+  const woodStrip = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w * 0.8, 0.085, 0.05)), woodMat);
+  woodStrip.position.set(0, dashY + 0.02, dashZ + 0.23);
+  const centerStack = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.32, 0.26, 0.08)), woodMat);
+  centerStack.position.set(0, dashY - 0.04, dashZ + 0.22);
+  const acVentL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.08, 0.09, 0.04)), ventMat);
+  acVentL.position.set(-0.11, dashY + 0.03, dashZ + 0.255);
+  const acVentR = acVentL.clone();
+  acVentR.position.x = 0.11;
+  const radioScreen = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 0.09, 0.04)), ventMat);
+  radioScreen.position.set(0, dashY + 0.03, dashZ + 0.255);
+  const centerConsole = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.38, 0.24, 0.92)), cabinTrimMat);
+  centerConsole.position.set(0, clearance + chassisH + 0.24, dashZ + 0.56);
+  const consoleWood = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.28, 0.022, 0.58)), consoleWoodMat);
+  consoleWood.position.set(0, clearance + chassisH + 0.365, dashZ + 0.5);
+
+  // 5-speed Manual Shifter + 4WD Transfer Case (4H/4L) Lever for SUVs/Pickups
+  const shifter = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.015, 0.02, 0.22, 8)), trimDarkMat);
+  shifter.position.set(-0.045, clearance + chassisH + 0.46, dashZ + 0.44);
+  const shifterKnob = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.032, 10, 10)), woodMat);
+  shifterKnob.position.set(-0.045, clearance + chassisH + 0.57, dashZ + 0.44);
+  if (spec.is4wd) {
+    const tCase = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.012, 0.016, 0.17, 8)), trimDarkMat);
+    tCase.position.set(0.065, clearance + chassisH + 0.43, dashZ + 0.46);
+    const tKnob = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(0.024, 10, 10)), trimDarkMat);
+    tKnob.position.set(0.065, clearance + chassisH + 0.52, dashZ + 0.46);
+    bodyGroup.add(tCase, tKnob);
+  }
+  bodyGroup.add(
+    cabinDeck,
+    lowerFirewall,
+    dash,
+    dashTopCowl,
+    woodStrip,
+    centerStack,
+    acVentL,
+    acVentR,
+    radioScreen,
+    centerConsole,
+    consoleWood,
+    shifter,
+    shifterKnob
+  );
 
   // Optitron backlit gauge screen facing straight toward driver eyes
   const gaugeScreen = new THREE.Mesh(
-    trackGeo(new THREE.PlaneGeometry(0.46, 0.15)),
+    trackGeo(new THREE.PlaneGeometry(0.44, 0.14)),
     trackMat(new THREE.MeshBasicMaterial({ map: dashboardTex }))
   );
-  gaugeScreen.position.set(spec.driverEyeOffset[0], dashY + 0.07, dashZ + 0.226);
+  gaugeScreen.position.set(spec.driverEyeOffset[0], dashY + 0.09, dashZ + 0.236);
   bodyGroup.add(gaugeScreen);
 
   // Front Seats with Headrests
@@ -596,11 +646,15 @@ export function buildVehicleModel(
     bodyGroup.add(seatBack, headrest);
   });
 
-  // 4-Spoke Wood & Leather Rotating Steering Wheel
+  // 4-Spoke Wood & Leather Rotating Steering Wheel + Column Shroud
+  const colShroud = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 0.12, 0.2)), cabinDarkMat);
+  colShroud.position.set(spec.driverEyeOffset[0], dashY + 0.06, dashZ + 0.24);
+  bodyGroup.add(colShroud);
+
   const steeringWheel = new THREE.Group();
   steeringWheel.position.set(spec.driverEyeOffset[0], dashY + 0.08, dashZ + 0.34);
   const wheelRim = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.165, 0.024, 12, 24)), woodMat);
-  const wheelPad = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.07, 0.07, 0.04, 12)), interiorLeatherMat);
+  const wheelPad = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.07, 0.07, 0.04, 12)), cabinDarkMat);
   wheelPad.rotation.x = Math.PI / 2;
   const spokeH = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.31, 0.032, 0.026)), trimDarkMat);
   const spokeV1 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.03, 0.15, 0.026)), trimDarkMat);
@@ -614,9 +668,11 @@ export function buildVehicleModel(
   bodyGroup.add(steeringWheel);
 
   // Rearview Mirror mounted cleanly at top edge of open windshield
-  const rMirror = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.22, 0.06, 0.04)), trimDarkMat);
+  const rMirror = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.22, 0.055, 0.04)), trimDarkMat);
   rMirror.position.set(0, clearance + chassisH + 0.72, dashZ + 0.16);
-  bodyGroup.add(rMirror);
+  const rStalk = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.025, 0.08, 0.025)), trimDarkMat);
+  rStalk.position.set(0, clearance + chassisH + 0.76, dashZ + 0.16);
+  bodyGroup.add(rMirror, rStalk);
 
   // Player SpotLight Headlight Beams (real GPU)
   let headlightBeamL: THREE.SpotLight | null = null;

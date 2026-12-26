@@ -6,7 +6,7 @@ interface MinimapProps {
   playerX: number;
   playerZ: number;
   playerHeading: number;
-  trafficDots: Array<{ x: number; z: number; isRacer?: boolean }>;
+  trafficDots: Array<{ x: number; z: number; isRacer?: boolean; isRemotePlayer?: boolean }>;
   activeMission: ActiveMissionState | null;
 }
 
@@ -84,15 +84,25 @@ export function Minimap({ playerX, playerZ, playerHeading, trafficDots, activeMi
       }
     }
 
-    // Traffic & Race opponents
+    // Traffic, Race opponents & Live Multiplayer Players
     for (const t of trafficDots) {
       const tx = toX(t.x);
       const ty = toY(t.z);
       if (Math.abs(tx) > half + 4 || Math.abs(ty) > half + 4) continue;
-      ctx.fillStyle = t.isRacer ? '#f28b3b' : '#b8c4c2';
-      ctx.beginPath();
-      ctx.arc(tx, ty, t.isRacer ? 3 : 2, 0, Math.PI * 2);
-      ctx.fill();
+      if (t.isRemotePlayer) {
+        ctx.fillStyle = '#38bdf8';
+        ctx.strokeStyle = '#0e1410';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(tx, ty, 4.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = t.isRacer ? '#f28b3b' : '#b8c4c2';
+        ctx.beginPath();
+        ctx.arc(tx, ty, t.isRacer ? 3 : 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     // Active Mission Checkpoint

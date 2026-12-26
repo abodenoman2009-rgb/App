@@ -1,4 +1,4 @@
-import { Car, Compass, Globe, Play } from 'lucide-react';
+import { Car, Compass, Globe, Map as MapIcon, Play } from 'lucide-react';
 import type { Language } from '../game/types';
 
 interface TitleOverlayProps {
@@ -7,9 +7,17 @@ interface TitleOverlayProps {
   onStart: () => void;
   onOpenGarage: () => void;
   onOpenModes: () => void;
+  onOpenGoogle3D: () => void;
 }
 
-export function TitleOverlay({ language, onToggleLanguage, onStart, onOpenGarage, onOpenModes }: TitleOverlayProps) {
+export function TitleOverlay({
+  language,
+  onToggleLanguage,
+  onStart,
+  onOpenGarage,
+  onOpenModes,
+  onOpenGoogle3D,
+}: TitleOverlayProps) {
   const isAr = language === 'ar';
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-6 sm:p-10">
@@ -83,6 +91,15 @@ export function TitleOverlay({ language, onToggleLanguage, onStart, onOpenGarage
           >
             <Compass className="w-4 h-4 text-[#56c485]" />
             <span>{isAr ? 'أنماط اللعب' : 'Modes & Races'}</span>
+          </button>
+          <button
+            type="button"
+            data-google3d="true"
+            onClick={onOpenGoogle3D}
+            className="flex items-center gap-2 px-5 py-3.5 rounded-lg bg-[#122026]/92 hover:bg-[#1a2f38] border border-[#38bdf8]/45 text-[#e6f6ff] text-sm font-bold transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <MapIcon className="w-4 h-4 text-[#38bdf8]" />
+            <span>{isAr ? 'خريطة جوجل 3D' : 'Google 3D Tiles'}</span>
           </button>
         </div>
 

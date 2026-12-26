@@ -9,7 +9,9 @@ import {
   queryClosestRoad,
 } from './ibbGeo';
 import { isInsideTaizPhase01Pilot } from './gis/taizStreetData';
+import { isInsideRingSeg01Pilot } from './gis/ringRoadData';
 import { buildTaizStreetPhase01 } from './taizStreetBuilder';
+import { buildRingRoadSeg01 } from './ringRoadBuilder';
 import type { BuildingDef, RoadSegment } from './types';
 import type { ProceduralTextureSet } from './textures';
 
@@ -155,20 +157,48 @@ function buildRoadLayers(
 }
 
 function makeOrganicFoliageGeometry(): THREE.BufferGeometry {
-  const geo = new THREE.IcosahedronGeometry(1.0, 2);
+  const geo = new THREE.SphereGeometry(1.0, 12, 9);
   const pos = geo.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
     const y = pos.getY(i);
     const z = pos.getZ(i);
     const bump =
-      0.86 +
-      0.16 * Math.sin(x * 3.7 + y * 2.3) +
-      0.12 * Math.cos(z * 4.1 - x * 2.1);
-    pos.setXYZ(i, x * bump * 1.15, y * bump * 0.72, z * bump * 1.15);
+      0.92 +
+      0.09 * Math.sin(x * 3.5 + y * 2.3) +
+      0.07 * Math.cos(z * 3.9 - x * 2.0);
+    pos.setXYZ(i, x * bump * 1.12, y * bump * 0.72, z * bump * 1.12);
   }
   geo.computeVertexNormals();
   return geo;
+}
+
+function makeFootballPitchTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  for (let i = 0; i < 12; i++) {
+    ctx.fillStyle = i % 2 === 0 ? '#2f7a3e' : '#286a35';
+    ctx.fillRect((i * 512) / 12, 0, 512 / 12 + 1, 256);
+  }
+  ctx.strokeStyle = 'rgba(245,248,242,0.88)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(18, 18, 476, 220);
+  // Halfway line & center circle
+  ctx.beginPath();
+  ctx.moveTo(256, 18);
+  ctx.lineTo(256, 238);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(256, 128, 34, 0, Math.PI * 2);
+  ctx.stroke();
+  // Penalty boxes
+  ctx.strokeRect(18, 66, 68, 124);
+  ctx.strokeRect(426, 66, 68, 124);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }
 
 function makeRockGeometry(): THREE.BufferGeometry {
@@ -712,8 +742,8 @@ export function buildIbbWorld(
 
   for (let bi = 0; bi < buildings.length; bi++) {
     const b = buildings[bi];
-    // Phase 01 Taiz Street buildings are built as bespoke multi-LOD assets in taizStreetBuilder.ts
-    if (b.id.startsWith('taiz_p01_')) continue;
+    // Phase 01 Taiz Street & Ring Road Segment 01 buildings are built as bespoke multi-LOD assets
+    if (b.id.startsWith('taiz_p01_') || b.id.startsWith('ring_s01_')) continue;
     const cg = getChunkGroup(b.x, b.z);
     const bGroup = new THREE.Group();
     bGroup.position.set(b.x, b.y, b.z);
@@ -783,24 +813,73 @@ export function buildIbbWorld(
 
       bGroup.add(plinth, mainHall, cornice, portico, portArch, drum, dome, spire, mBase, mMid, mBalcony, mTop, mDome, mSpire);
     } else if (b.style === 'stadium') {
-      const bowl = new THREE.Mesh(unitBox, stoneWallMats[0]);
-      bowl.scale.set(b.width, b.height * 0.72, b.depth);
-      bowl.position.y = b.height * 0.36;
-      const rim = new THREE.Mesh(unitBox, gypsumWhiteMat);
-      rim.scale.set(b.width + 1.0, 0.9, b.depth + 1.0);
-      rim.position.y = b.height * 0.72 + 0.35;
-      const pitch = new THREE.Mesh(unitBox, lawnMat);
-      pitch.scale.set(b.width * 0.76, 0.35, b.depth * 0.72);
-      pitch.position.y = b.height * 0.72 + 0.12;
-      bGroup.add(bowl, rim, pitch);
-      const poleGeo = trackGeo(new THREE.CylinderGeometry(0.28, 0.48, 22, 8));
-      const headGeo = trackGeo(new THREE.BoxGeometry(2.8, 1.1, 0.5));
+      // Ibb Stadium (ملعب 22 مايو / الثورة): Hollow recessed bowl with terraced seating, striped football pitch & floodlight masts
+      const pitchTex = makeFootballPitchTexture();
+      extraTex.push(pitchTex);
+      const pitchMat = trackMat(new THREE.MeshStandardMaterial({ map: pitchTex, roughness: 0.9 }));
+      const seatBlueMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x26547c, roughness: 0.75 }));
+      const seatCreamMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xd8d2c5, roughness: 0.8 }));
+
+      // Raised concrete foundation + crisp striped pitch cleanly above local hillside slope
+      const pitchY = 1.65;
+      const baseSlab = new THREE.Mesh(unitBox, basaltMat);
+      baseSlab.scale.set(b.width + 0.6, pitchY, b.depth + 0.6);
+      baseSlab.position.y = pitchY * 0.5;
+      const pitch = new THREE.Mesh(unitBox, pitchMat);
+      pitch.scale.set(b.width * 0.78, 0.25, b.depth * 0.72);
+      pitch.position.y = pitchY + 0.14;
+      pitch.receiveShadow = true;
+
+      // 4 perimeter spectator stand walls enclosing the recessed field (NO flat solid white roof!)
+      const wallH = b.height * 0.78;
+      const wallT = b.depth * 0.14;
+      const standN = new THREE.Mesh(unitBox, stoneWallMats[0]);
+      standN.scale.set(b.width, wallH, wallT);
+      standN.position.set(0, pitchY + wallH * 0.5, -(b.depth * 0.5 - wallT * 0.5));
+      const standS = standN.clone();
+      standS.position.z = b.depth * 0.5 - wallT * 0.5;
+      const standW = new THREE.Mesh(unitBox, stoneWallMats[0]);
+      standW.scale.set(wallT, wallH, b.depth - wallT * 1.6);
+      standW.position.set(-(b.width * 0.5 - wallT * 0.5), pitchY + wallH * 0.5, 0);
+      const standE = standW.clone();
+      standE.position.x = b.width * 0.5 - wallT * 0.5;
+
+      // Inner stepped seating tiers
+      const tierN = new THREE.Mesh(unitBox, seatBlueMat);
+      tierN.scale.set(b.width * 0.84, wallH * 0.44, 2.8);
+      tierN.position.set(0, pitchY + wallH * 0.24, -(b.depth * 0.36));
+      const tierS = new THREE.Mesh(unitBox, seatCreamMat);
+      tierS.scale.set(b.width * 0.84, wallH * 0.44, 2.8);
+      tierS.position.set(0, pitchY + wallH * 0.24, b.depth * 0.36);
+
+      // Sun canopy over main west grandstand
+      const canopy = new THREE.Mesh(unitBox, gypsumWhiteMat);
+      canopy.scale.set(b.width * 0.65, 0.45, wallT * 1.35);
+      canopy.position.set(0, pitchY + wallH + 1.4, -(b.depth * 0.5 - wallT * 0.55));
+      const roofColGeo = trackGeo(new THREE.CylinderGeometry(0.2, 0.24, 1.5, 6));
+      for (let cx = -2; cx <= 2; cx++) {
+        const col = new THREE.Mesh(roofColGeo, railMat);
+        col.position.set(cx * b.width * 0.14, pitchY + wallH + 0.65, -(b.depth * 0.5 - wallT * 0.4));
+        bGroup.add(col);
+      }
+
+      // Goalposts at both ends
+      const goalGeo = trackGeo(new THREE.BoxGeometry(0.2, 1.9, 5.6));
+      const goalL = new THREE.Mesh(goalGeo, gypsumWhiteMat);
+      goalL.position.set(-b.width * 0.34, pitchY + 1.15, 0);
+      const goalR = goalL.clone();
+      goalR.position.x = b.width * 0.34;
+
+      bGroup.add(baseSlab, pitch, standN, standS, standW, standE, tierN, tierS, canopy, goalL, goalR);
+
+      const poleGeo = trackGeo(new THREE.CylinderGeometry(0.28, 0.5, 24, 8));
+      const headGeo = trackGeo(new THREE.BoxGeometry(3.2, 1.3, 0.55));
       for (const sx of [-1, 1]) {
         for (const sz of [-1, 1]) {
           const pole = new THREE.Mesh(poleGeo, railMat);
-          pole.position.set(sx * b.width * 0.48, 11, sz * b.depth * 0.48);
+          pole.position.set(sx * b.width * 0.47, 12, sz * b.depth * 0.47);
           const head = new THREE.Mesh(headGeo, tankWhiteMat);
-          head.position.set(sx * b.width * 0.48, 22.2, sz * b.depth * 0.48);
+          head.position.set(sx * b.width * 0.47, 24.2, sz * b.depth * 0.47);
           head.lookAt(0, 0, 0);
           bGroup.add(pole, head);
         }
@@ -1091,6 +1170,7 @@ export function buildIbbWorld(
     const tz = Math.sin(angle) * rad;
     if (queryClosestRoad(tx, tz).distance < 8.8) continue;
     if (isInsideTaizPhase01Pilot(tx, tz)) continue;
+    if (isInsideRingSeg01Pilot(tx, tz)) continue;
     let blocked = false;
     for (let i = 0; i < buildings.length; i += 2) {
       const b = buildings[i];
@@ -1159,6 +1239,10 @@ export function buildIbbWorld(
   const taizPhase01 = buildTaizStreetPhase01(textures, streetLampMat, isSoftwareGl);
   group.add(taizPhase01.group);
 
+  // 9. Segment 01 Reconstructed Ibb West Ring Road (الدائري الغربي: جولة غرب العدين ↔ الجنوب الغربي)
+  const ringSeg01 = buildRingRoadSeg01(textures, streetLampMat, isSoftwareGl);
+  group.add(ringSeg01.group);
+
   return {
     group,
     chunkGroups,
@@ -1167,6 +1251,7 @@ export function buildIbbWorld(
     trafficSignals,
     dispose: () => {
       taizPhase01.dispose();
+      ringSeg01.dispose();
       geos.forEach((g) => g.dispose());
       mats.forEach((m) => m.dispose());
       extraTex.forEach((t) => t.dispose());

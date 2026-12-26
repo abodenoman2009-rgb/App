@@ -25,6 +25,11 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+          const cesiumSrc = path.resolve(__dirname, 'node_modules/cesium/Build/Cesium');
+          const cesiumDist = path.resolve(distDir, 'cesium');
+          if (fs.existsSync(distDir) && fs.existsSync(cesiumSrc)) {
+            fs.cpSync(cesiumSrc, cesiumDist, {recursive: true, force: true});
+          }
         },
       },
     ],

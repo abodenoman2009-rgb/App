@@ -1,0 +1,25 @@
+{
+  "leaderboard": [
+    {
+      "playerName": "DriverA",
+      "vehicleId": "land_cruiser_2006",
+      "roomCode": "IBB-QA1",
+      "durationSec": 5,
+      "recordedAt": "2026-12-26T22:22:26.769Z"
+    },
+    {
+      "playerName": "DriverB",
+      "vehicleId": "hilux",
+      "roomCode": "IBB-QA1",
+      "durationSec": 5,
+      "recordedAt": "2026-12-26T22:22:26.770Z"
+    },
+    {
+      "playerName": "DriverB",
+      "vehicleId": "land_cruiser_2006",
+      "roomCode": "IBB-F58A",
+      "durationSec": 60,
+      "recordedAt": "2026-12-26T22:22:13.038Z"
+    }
+  ]
+}
