@@ -1,5 +1,5 @@
 import type { ActiveMissionState, GameModeId, MissionCheckpoint, MissionSummary } from './types';
-import { getRingRoadLoop, groundHeightAt } from './ibbGeo';
+import { ROAD_NODES, getRingRoadLoop, groundHeightAt } from './ibbGeo';
 import { MODE_MAP } from './vehiclesData';
 
 const PASSENGER_NAMES = ['أحمد العبسي', 'محمد الشرعبي', 'علي البعداني', 'فاطمة الصبري', 'خالد المخلافي', 'نصر الريمي'];
@@ -18,7 +18,42 @@ export function generateRoomCode(): string {
   return code;
 }
 
+export function createCustomRouteMission(nodeIds: string[]): ActiveMissionState {
+  const validNodes = nodeIds
+    .map((id) => ROAD_NODES.find((n) => n.id === id))
+    .filter((n): n is NonNullable<typeof n> => Boolean(n));
+  const finalNodes =
+    validNodes.length >= 2
+      ? validNodes
+      : [ROAD_NODES[0], ROAD_NODES[3], ROAD_NODES[4], ROAD_NODES[7]];
+
+  const cps: MissionCheckpoint[] = finalNodes.map((n, i) =>
+    pt(`custom_${i}`, i === finalNodes.length - 1 ? `النهاية - ${n.nameAr}` : `${n.nameAr} (${i + 1})`, n.x, n.z, 17, 'race')
+  );
+  return {
+    modeId: 'custom_race',
+    active: true,
+    phase: 'race',
+    checkpoints: cps,
+    currentIndex: 0,
+    totalCheckpoints: cps.length,
+    timeRemainingSec: Math.max(90, cps.length * 42),
+    elapsedSec: 0,
+    distanceDrivenKm: 0,
+    fareEarned: 0,
+    damagePenalty: 0,
+    statusTextAr: cps[0].labelAr,
+    completed: false,
+    failed: false,
+    position: 1,
+    totalRacers: 1,
+  };
+}
+
 export function createMissionForMode(modeId: GameModeId, seedOffset = 0): ActiveMissionState | null {
+  if (modeId === 'custom_race') {
+    return createCustomRouteMission(['mashannah', 'odain_west', 'ring_sw', 'taiz_south', 'old_city_gate']);
+  }
   const spec = MODE_MAP[modeId];
   if (modeId === 'free_roam' || modeId === 'night_drive' || modeId === 'rain_fog') {
     return {

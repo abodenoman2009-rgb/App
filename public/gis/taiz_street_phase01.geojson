@@ -1,0 +1,87 @@
+{
+  "type": "FeatureCollection",
+  "name": "IBB_CITY_DRIVE_PHASE_01_TAIZ_STREET",
+  "metadata": {
+    "city": "Ibb, Yemen",
+    "corridor": "Taiz Street (شارع تعز)",
+    "origin_wgs84": { "lat": 13.9667, "lon": 44.1667, "elev_m": 2050 },
+    "attribution": "Reference anchors compiled from OpenStreetMap / Mapcarta / GeoNames (verify ODbL before redistribution). Individual facade dimensions are provisional pending field photogrammetry.",
+    "engine_target_web": "Three.js 0.188 / WebGL2",
+    "engine_target_native": "Unreal Engine 5.4 C++ source scaffold (/unreal_project/IbbCityDrive)"
+  },
+  "features": [
+    {
+      "type": "Feature",
+      "id": "road/taiz_street",
+      "properties": {
+        "highway": "primary",
+        "name": "Taiz Street",
+        "name:ar": "شارع تعز",
+        "lanes": 4,
+        "width_m": 18.4,
+        "median_m": 2.0,
+        "sidewalk_m": 3.0,
+        "source": "osm_primary_corridor_reference",
+        "confidence": "medium_reference"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [44.1667, 13.9667, 2050],
+          [44.166195, 13.96136, 2042],
+          [44.165607, 13.956226, 2028],
+          [44.165102, 13.951916, 2010]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "landmark/jaami_al_rahman",
+      "properties": {
+        "building": "mosque",
+        "name": "Jaami Al-Rahman",
+        "name:ar": "جامع الرحمن - شارع تعز",
+        "building:levels": 2,
+        "source": "osm_mapped_landmark",
+        "confidence": "verified_landmark",
+        "photogrammetry": "pending_field_photos"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [44.16741, 13.963906, 2046]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "landmark/mazaya_center",
+      "properties": {
+        "building": "commercial",
+        "name": "Mazaya Center",
+        "name:ar": "مزايا سنتر",
+        "building:levels": 4,
+        "source": "osm_mapped_landmark",
+        "confidence": "medium_reference",
+        "photogrammetry": "pending_field_photos"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [44.165578, 13.964153, 2046]
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "landmark/ibb_stadium_ref",
+      "properties": {
+        "leisure": "stadium",
+        "name": "Ibb Stadium (22 May / Al-Thawra)",
+        "name:ar": "ملعب إب الرياضي",
+        "source": "mapcarta_osm_verified",
+        "confidence": "verified_landmark"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [44.1764, 13.9602, 2032]
+      }
+    }
+  ]
+}

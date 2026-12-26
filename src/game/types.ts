@@ -12,7 +12,10 @@ export type TimeOfDay = 'morning' | 'noon' | 'sunset' | 'night';
 
 export type GraphicsQuality = 'low' | 'medium' | 'high' | 'ultra';
 
+export type Language = 'ar' | 'en';
+
 export type VehicleId =
+  | 'land_cruiser_2006'
   | 'land_cruiser'
   | 'hilux'
   | 'corolla'
@@ -29,6 +32,7 @@ export type GameModeId =
   | 'cargo'
   | 'mountain'
   | 'street_race'
+  | 'custom_race'
   | 'night_drive'
   | 'rain_fog'
   | 'multiplayer';
@@ -230,6 +234,7 @@ export interface SaveData {
   engineVolume: number;
   muted: boolean;
   showTouchControls: 'auto' | 'on' | 'off';
+  language?: Language;
   bestRaceSec: number | null;
   bestClimbSec: number | null;
 }

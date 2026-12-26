@@ -11,6 +11,7 @@ import type {
   WeatherMode,
 } from '../game/types';
 import { GAME_MODES, VEHICLE_ORDER, VEHICLE_SPECS } from '../game/vehiclesData';
+import { ROAD_NODES } from '../game/ibbGeo';
 
 interface GarageModalProps {
   save: SaveData;
@@ -180,11 +181,19 @@ export function GarageModal({
 interface ModesModalProps {
   onClose: () => void;
   onStartMode: (modeId: GameModeId) => void;
+  onStartCustomRoute?: (nodeIds: string[]) => void;
 }
 
-export function ModesModal({ onClose, onStartMode }: ModesModalProps) {
+export function ModesModal({ onClose, onStartMode, onStartCustomRoute }: ModesModalProps) {
   const [copiedCode, setCopiedCode] = useState(false);
+  const [customNodes, setCustomNodes] = useState<string[]>(['mashannah', 'taiz_south', 'old_city_gate']);
   const sampleCode = 'IBB-7X4K';
+
+  const toggleCustomNode = (id: string) => {
+    setCustomNodes((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : prev.length < 6 ? [...prev, id] : prev
+    );
+  };
 
   return (
     <div className="fixed inset-0 z-30 flex items-center justify-center bg-black/72 p-4">
@@ -192,7 +201,7 @@ export function ModesModal({ onClose, onStartMode }: ModesModalProps) {
         <div className="flex items-center justify-between px-5 py-4 border-b border-white/10">
           <div>
             <h2 className="text-xl font-extrabold text-[#f4efe4]">أنماط اللعب داخل مدينة إب</h2>
-            <p className="text-xs text-[#aeb8b1]">اختر مهمة أو جولة للانطلاق فوراً في شوارع وجبال المحافظة</p>
+            <p className="text-xs text-[#aeb8b1]">اختر مهمة أو جولة أو أنشئ مسار سباق مخصص عبر تقاطعات إب الحقيقية</p>
           </div>
           <button
             type="button"
@@ -204,50 +213,98 @@ export function ModesModal({ onClose, onStartMode }: ModesModalProps) {
           </button>
         </div>
 
-        <div className="p-5 overflow-y-auto ibb-scroll grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-          {GAME_MODES.map((m) => (
-            <div
-              key={m.id}
-              className="flex flex-col justify-between p-4 rounded-lg bg-[#16201a] border border-white/10 hover:border-[#d9ab43]/55 transition-colors"
-            >
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <h3 className="text-sm font-bold text-[#f4efe4]">{m.titleAr}</h3>
-                  {m.rewardBase > 0 && (
-                    <span className="font-mono-num text-xs font-bold text-[#f4c44e]">
-                      +{m.rewardBase} ر
-                    </span>
+        <div className="p-5 overflow-y-auto ibb-scroll space-y-5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+            {GAME_MODES.map((m) => (
+              <div
+                key={m.id}
+                className="flex flex-col justify-between p-4 rounded-lg bg-[#16201a] border border-white/10 hover:border-[#d9ab43]/55 transition-colors"
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <h3 className="text-sm font-bold text-[#f4efe4]">{m.titleAr}</h3>
+                    {m.rewardBase > 0 && (
+                      <span className="font-mono-num text-xs font-bold text-[#f4c44e]">
+                        +{m.rewardBase} ر
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-[#b7c1b9] leading-relaxed">{m.shortDescAr}</p>
+                  {m.id === 'multiplayer' && (
+                    <div className="mt-2.5 flex items-center justify-between bg-black/30 rounded px-2.5 py-1.5 text-xs">
+                      <span className="font-mono-num text-[#8fc4e8]">غرفة: {sampleCode}</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(sampleCode).catch(() => {});
+                          setCopiedCode(true);
+                          window.setTimeout(() => setCopiedCode(false), 1800);
+                        }}
+                        className="flex items-center gap-1 text-[#d9ab43] cursor-pointer"
+                      >
+                        <Copy className="w-3 h-3" />
+                        <span>{copiedCode ? 'تم' : 'نسخ'}</span>
+                      </button>
+                    </div>
                   )}
                 </div>
-                <p className="text-xs text-[#b7c1b9] leading-relaxed">{m.shortDescAr}</p>
-                {m.id === 'multiplayer' && (
-                  <div className="mt-2.5 flex items-center justify-between bg-black/30 rounded px-2.5 py-1.5 text-xs">
-                    <span className="font-mono-num text-[#8fc4e8]">غرفة: {sampleCode}</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        navigator.clipboard?.writeText(sampleCode).catch(() => {});
-                        setCopiedCode(true);
-                        window.setTimeout(() => setCopiedCode(false), 1800);
-                      }}
-                      className="flex items-center gap-1 text-[#d9ab43] cursor-pointer"
-                    >
-                      <Copy className="w-3 h-3" />
-                      <span>{copiedCode ? 'تم' : 'نسخ'}</span>
-                    </button>
-                  </div>
-                )}
+                <button
+                  type="button"
+                  onClick={() => onStartMode(m.id)}
+                  className="mt-4 w-full py-2 rounded-md bg-[#2c8c58] hover:bg-[#34a266] text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                  <span>ابدأ</span>
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => onStartMode(m.id)}
-                className="mt-4 w-full py-2 rounded-md bg-[#2c8c58] hover:bg-[#34a266] text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <Play className="w-3.5 h-3.5 fill-current" />
-                <span>ابدأ</span>
-              </button>
+            ))}
+          </div>
+
+          {/* Interactive Custom Race Route Builder */}
+          {onStartCustomRoute && (
+            <div className="pt-4 border-t border-white/10 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-[#f4c44e]">منشئ مسارات السباق داخل إب (اختر ٢ إلى ٦ نقاط)</h3>
+                  <p className="text-xs text-[#aeb8b1]">
+                    النقاط المختارة: <span className="font-mono-num text-[#f4efe4]">{customNodes.length}</span> / 6
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={customNodes.length < 2}
+                  onClick={() => onStartCustomRoute(customNodes)}
+                  className={`px-4 py-2 rounded-md text-xs font-extrabold cursor-pointer ${
+                    customNodes.length >= 2
+                      ? 'bg-[#d9ab43] hover:bg-[#e5b850] text-[#111712]'
+                      : 'bg-white/10 text-white/40 cursor-not-allowed'
+                  }`}
+                >
+                  انطلاق في المسار المخصص
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {ROAD_NODES.slice(0, 12).map((n) => {
+                  const orderIdx = customNodes.indexOf(n.id);
+                  const active = orderIdx >= 0;
+                  return (
+                    <button
+                      key={n.id}
+                      type="button"
+                      onClick={() => toggleCustomNode(n.id)}
+                      className={`px-2.5 py-1.5 rounded-md text-xs font-semibold border cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-[#2c8c58]/35 border-[#56c485] text-[#f4efe4]'
+                          : 'bg-white/5 border-white/12 text-[#b7c1b9] hover:border-white/30'
+                      }`}
+                    >
+                      {active ? `${orderIdx + 1}. ` : ''}{n.nameAr}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          ))}
+          )}
         </div>
       </div>
     </div>
@@ -354,26 +411,29 @@ export function PauseSettingsModal({
           {/* Graphics Quality */}
           <div>
             <div className="text-xs font-bold text-[#aeb8b1] mb-2">جودة الرسومات (PC / الجوال)</div>
-            <div className="grid grid-cols-4 gap-2">
+            <div className="grid grid-cols-3 gap-2">
               {(
                 [
-                  ['low', 'منخفضة'],
-                  ['medium', 'متوسطة'],
-                  ['high', 'عالية'],
-                  ['ultra', 'فائقة'],
+                  ['low', 'Performance · أداء'],
+                  ['medium', 'Balanced · متوازن'],
+                  ['ultra', 'Ultra · فائق'],
                 ] as const
-              ).map(([val, label]) => (
-                <button
-                  key={val}
-                  type="button"
-                  onClick={() => onChangeQuality(val)}
-                  className={`py-2 rounded-md text-xs font-bold cursor-pointer ${
-                    save.graphicsQuality === val ? 'bg-[#2c8c58] text-white' : 'bg-white/8 text-[#e5e2d9]'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
+              ).map(([val, label]) => {
+                const isSelected =
+                  save.graphicsQuality === val || (val === 'medium' && save.graphicsQuality === 'high');
+                return (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => onChangeQuality(val)}
+                    className={`py-2 rounded-md text-xs font-bold cursor-pointer ${
+                      isSelected ? 'bg-[#2c8c58] text-white' : 'bg-white/8 text-[#e5e2d9]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
             </div>
           </div>
 

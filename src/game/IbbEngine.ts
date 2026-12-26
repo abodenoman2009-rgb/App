@@ -25,11 +25,13 @@ import {
 } from './ibbGeo';
 import { VEHICLE_SPECS } from './vehiclesData';
 import { createInitialPhysicsState, stepVehiclePhysics } from './physics';
-import { buildMissionSummary, createMissionForMode, stepMission } from './missions';
+import { buildMissionSummary, createCustomRouteMission, createMissionForMode, stepMission } from './missions';
 import { createProceduralTextures, type ProceduralTextureSet } from './textures';
 import { buildVehicleModel, type BuiltVehicle } from './vehicleBuilder';
 import { buildIbbWorld, type BuiltWorld } from './worldBuilder';
 import { EngineAudio } from './audio';
+import { getMobileProfile } from './mobileOptimization';
+import { taizCenterXAtZ } from './gis/taizStreetData';
 
 export interface EngineCallbacks {
   onHudUpdate: (snap: HudSnapshot) => void;
@@ -86,14 +88,16 @@ export class IbbEngine {
   private camera: THREE.PerspectiveCamera;
   private sunLight: THREE.DirectionalLight;
   private hemiLight: THREE.HemisphereLight;
+  private skyMesh: THREE.Mesh;
+  private skyMat: THREE.ShaderMaterial;
   private textures: ProceduralTextureSet;
   private world: BuiltWorld;
   private buildings: BuildingDef[];
   private audio = new EngineAudio();
 
   private playerVehicle!: BuiltVehicle;
-  private currentVehicleId: VehicleId = 'land_cruiser';
-  private currentColor = '#f2f0ea';
+  private currentVehicleId: VehicleId = 'land_cruiser_2006';
+  private currentColor = '#e5d7b8';
   private physics: PhysicsState = createInitialPhysicsState();
   private screenState: GameScreenState = 'title';
   private cameraMode: CameraMode = 'chase';
@@ -140,6 +144,7 @@ export class IbbEngine {
   private resizeObserver: ResizeObserver;
   private hornCooldown = 0;
   private lastMissionSeed = 0;
+  private inspectView: string | null = null;
 
   constructor(container: HTMLElement, callbacks: EngineCallbacks, initialVehicle: VehicleId, initialColor?: string) {
     this.container = container;
@@ -147,6 +152,15 @@ export class IbbEngine {
     this.currentVehicleId = initialVehicle;
     this.currentColor = initialColor || VEHICLE_SPECS[initialVehicle].defaultColor;
     this.isSoftwareGl = detectSoftwareGl();
+    try {
+      this.inspectView = new URLSearchParams(window.location.search).get('view');
+    } catch {
+      this.inspectView = null;
+    }
+    if (this.inspectView === 'taiz_driver') {
+      this.physics = createInitialPhysicsState(taizCenterXAtZ(36) - 4.4, 36, Math.PI - 0.092);
+      this.cameraMode = 'cockpit';
+    }
 
     // Renderer configured cleanly for both real GPU & software WebGL
     this.renderer = new THREE.WebGLRenderer({
@@ -198,6 +212,89 @@ export class IbbEngine {
 
     this.hemiLight = new THREE.HemisphereLight(0x7caad4, 0x263b1e, 0.58);
     this.scene.add(this.hemiLight);
+
+    // Realistic procedural atmospheric Sky Dome with sun halo & drifting FBM highland clouds
+    this.skyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+      uniforms: {
+        uZenith: { value: new THREE.Color(0x2f6aa8) },
+        uHorizon: { value: new THREE.Color(0xb6cde0) },
+        uSunColor: { value: new THREE.Color(0xffe7b8) },
+        uSunDir: { value: new THREE.Vector3(0.55, 0.65, 0.4).normalize() },
+        uCloudColor: { value: new THREE.Color(0xf4f3ef) },
+        uCloudOpacity: { value: 0.55 },
+        uTime: { value: 0 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec3 vDir;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vDir = normalize(position);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uZenith;
+        uniform vec3 uHorizon;
+        uniform vec3 uSunColor;
+        uniform vec3 uSunDir;
+        uniform vec3 uCloudColor;
+        uniform float uCloudOpacity;
+        uniform float uTime;
+        varying vec3 vDir;
+
+        float hash(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+        }
+        float noise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(hash(i + vec2(0.0, 0.0)), hash(i + vec2(1.0, 0.0)), u.x),
+            mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+            u.y
+          );
+        }
+        float fbm(vec2 p) {
+          float v = 0.0;
+          float a = 0.5;
+          for (int i = 0; i < 4; i++) {
+            v += a * noise(p);
+            p *= 2.07;
+            a *= 0.5;
+          }
+          return v;
+        }
+        void main() {
+          vec3 dir = normalize(vDir);
+          float h = clamp(dir.y, 0.0, 1.0);
+          vec3 col = mix(uHorizon, uZenith, pow(h, 0.52));
+
+          // Sun disc & soft atmospheric scatter halo
+          float sunAmt = max(dot(dir, normalize(uSunDir)), 0.0);
+          col += uSunColor * pow(sunAmt, 12.0) * 0.28;
+          col += uSunColor * smoothstep(0.996, 0.9992, sunAmt) * 0.95;
+
+          // Layered drifting highland clouds above horizon
+          if (dir.y > 0.03) {
+            vec2 uv = dir.xz / (dir.y + 0.18) * 1.45;
+            uv += vec2(uTime * 0.012, uTime * 0.005);
+            float n = fbm(uv);
+            float clouds = smoothstep(0.46, 0.78, n);
+            float fade = smoothstep(0.03, 0.22, dir.y);
+            col = mix(col, uCloudColor, clouds * fade * uCloudOpacity);
+          }
+
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    const skyGeo = new THREE.SphereGeometry(1480, 32, 20);
+    this.skyMesh = new THREE.Mesh(skyGeo, this.skyMat);
+    this.scene.add(this.skyMesh);
 
     // Generate textures & Ibb City World
     this.textures = createProceduralTextures(this.isSoftwareGl ? 1 : this.renderer.capabilities.getMaxAnisotropy());
@@ -299,7 +396,8 @@ export class IbbEngine {
       this.textures.contactShadow,
       this.textures.dashboardTex,
       true,
-      this.isSoftwareGl
+      this.isSoftwareGl,
+      this.textures.woodGrainTex
     );
     this.playerVehicle.root.position.set(this.physics.x, this.physics.y, this.physics.z);
     this.playerVehicle.root.rotation.y = this.physics.heading;
@@ -308,7 +406,7 @@ export class IbbEngine {
 
   private spawnTraffic(): void {
     const ring = getRingRoadLoop();
-    const vehicleChoices: VehicleId[] = ['yemeni_taxi', 'corolla', 'hilux', 'minibus', 'accent', 'land_cruiser'];
+    const vehicleChoices: VehicleId[] = ['yemeni_taxi', 'corolla', 'hilux', 'minibus', 'accent', 'land_cruiser_2006'];
     const trafficColors = ['#eab31a', '#d7dadb', '#edeae2', '#264f70', '#8f2c2c', '#49594b'];
 
     for (let i = 0; i < 8; i++) {
@@ -319,7 +417,8 @@ export class IbbEngine {
         this.textures.contactShadow,
         this.textures.dashboardTex,
         false,
-        this.isSoftwareGl
+        this.isSoftwareGl,
+        this.textures.woodGrainTex
       );
       const startIdx = Math.floor((i / 8) * ring.length);
       const isRacer = i < 3;
@@ -373,26 +472,34 @@ export class IbbEngine {
   }
 
   private applyAtmosphere(): void {
-    let skyHex = 0x73a8d6;
-    let fogHex = 0x9fc0d4;
-    let fogDensity = 0.0011;
-    let sunColor = 0xffe4b8;
-    let sunIntensity = 1.65;
-    let hemiSky = 0x7db0de;
-    let hemiGround = 0x263b1f;
-    let hemiInt = 0.62;
+    let zenithHex = 0x3b84c4;
+    let horizonHex = 0xc9dff0;
+    let cloudHex = 0xfaf9f5;
+    let cloudOpacity = 0.6;
+    let fogHex = 0xb5cfdf;
+    let fogDensity = 0.0009;
+    let sunColor = 0xffe8c2;
+    let sunIntensity = 1.8;
+    let hemiSky = 0x8cc2eb;
+    let hemiGround = 0x324c28;
+    let hemiInt = 0.72;
     let sunPos: [number, number, number] = [160, 210, 100];
     let nightLights = false;
 
     if (this.timeOfDay === 'noon') {
-      skyHex = 0x67a3d9;
+      zenithHex = 0x2162a6;
+      horizonHex = 0xadd0ec;
+      cloudOpacity = 0.45;
       fogHex = 0x9ec1de;
       sunColor = 0xffffff;
       sunIntensity = 1.85;
       sunPos = [40, 280, 70];
-      fogDensity = 0.0009;
+      fogDensity = 0.00085;
     } else if (this.timeOfDay === 'sunset') {
-      skyHex = 0xc47b4e;
+      zenithHex = 0x3b4166;
+      horizonHex = 0xd98752;
+      cloudHex = 0xffcfa0;
+      cloudOpacity = 0.62;
       fogHex = 0xb57c58;
       sunColor = 0xffab5e;
       sunIntensity = 1.55;
@@ -400,10 +507,13 @@ export class IbbEngine {
       hemiGround = 0x2d261a;
       hemiInt = 0.56;
       sunPos = [-240, 95, 80];
-      fogDensity = 0.0015;
+      fogDensity = 0.00145;
       nightLights = true;
     } else if (this.timeOfDay === 'night') {
-      skyHex = 0x0c1420;
+      zenithHex = 0x050a14;
+      horizonHex = 0x162233;
+      cloudHex = 0x233042;
+      cloudOpacity = 0.25;
       fogHex = 0x101824;
       sunColor = 0x708fba;
       sunIntensity = 0.48;
@@ -416,23 +526,38 @@ export class IbbEngine {
     }
 
     if (this.weather === 'mist') {
-      fogDensity = Math.max(fogDensity, 0.00145);
-      fogHex = this.timeOfDay === 'night' ? 0x16202c : 0xaec4c4;
-      skyHex = this.timeOfDay === 'night' ? skyHex : 0x7ba7c9;
+      fogDensity = Math.max(fogDensity, 0.00108);
+      fogHex = this.timeOfDay === 'night' ? 0x16202c : 0xc0d5db;
+      horizonHex = this.timeOfDay === 'night' ? horizonHex : 0xcbe0e6;
+      cloudOpacity = Math.max(cloudOpacity, 0.68);
     } else if (this.weather === 'overcast') {
       sunIntensity *= 0.72;
       fogDensity = Math.max(fogDensity, 0.0019);
-      skyHex = this.timeOfDay === 'night' ? skyHex : 0x7f8f99;
+      zenithHex = this.timeOfDay === 'night' ? zenithHex : 0x5c6f7c;
+      horizonHex = this.timeOfDay === 'night' ? horizonHex : 0x99a8b0;
+      cloudHex = this.timeOfDay === 'night' ? cloudHex : 0xb5c0c6;
+      cloudOpacity = 0.88;
       fogHex = this.timeOfDay === 'night' ? fogHex : 0x909da4;
     } else if (this.weather === 'rain_fog') {
       sunIntensity *= 0.58;
-      fogDensity = 0.0036;
-      skyHex = this.timeOfDay === 'night' ? 0x0e161f : 0x62737c;
+      fogDensity = 0.0034;
+      zenithHex = this.timeOfDay === 'night' ? 0x091119 : 0x455661;
+      horizonHex = this.timeOfDay === 'night' ? 0x15202b : 0x7c8e96;
+      cloudHex = this.timeOfDay === 'night' ? 0x1d2934 : 0x7c8b92;
+      cloudOpacity = 0.94;
       fogHex = this.timeOfDay === 'night' ? 0x131d27 : 0x788890;
       nightLights = true;
     }
 
-    this.scene.background = new THREE.Color(skyHex);
+    // Update sky dome uniforms & fallback background
+    this.skyMat.uniforms.uZenith.value.setHex(zenithHex);
+    this.skyMat.uniforms.uHorizon.value.setHex(horizonHex);
+    this.skyMat.uniforms.uSunColor.value.setHex(sunColor);
+    this.skyMat.uniforms.uSunDir.value.set(...sunPos).normalize();
+    this.skyMat.uniforms.uCloudColor.value.setHex(cloudHex);
+    this.skyMat.uniforms.uCloudOpacity.value = cloudOpacity;
+
+    this.scene.background = new THREE.Color(horizonHex);
     this.scene.fog = new THREE.FogExp2(fogHex, fogDensity);
     this.sunLight.color.setHex(sunColor);
     this.sunLight.intensity = sunIntensity;
@@ -441,13 +566,19 @@ export class IbbEngine {
     this.hemiLight.groundColor.setHex(hemiGround);
     this.hemiLight.intensity = hemiInt;
 
+    // Wet rain asphalt sheen vs dry matte stone asphalt
+    const isWet = this.weather === 'rain_fog';
+    this.world.asphaltMat.roughness = isWet ? 0.24 : 0.86;
+    this.world.asphaltMat.metalness = isWet ? 0.26 : 0.04;
+    this.world.asphaltMat.needsUpdate = true;
+
     this.physics.headlightsOn = nightLights;
-    this.world.streetLampMat.emissiveIntensity = nightLights ? 2.4 : 0.12;
+    this.world.streetLampMat.emissiveIntensity = nightLights ? 2.4 : 0.14;
     this.playerVehicle.headlightsMat.emissiveIntensity = nightLights ? 2.2 : 0.45;
     if (this.playerVehicle.headlightBeamL) {
       this.playerVehicle.headlightBeamL.intensity = nightLights ? 36 : 0;
     }
-    this.rainPoints.visible = this.weather === 'rain_fog';
+    this.rainPoints.visible = isWet;
   }
 
   public setScreenState(state: GameScreenState): void {
@@ -502,24 +633,15 @@ export class IbbEngine {
 
   public setGraphicsQuality(quality: GraphicsQuality): void {
     this.quality = quality;
+    const profile = getMobileProfile(quality);
     if (this.isSoftwareGl) return;
-    if (quality === 'low') {
-      this.renderer.setPixelRatio(0.85);
-      this.renderer.shadowMap.enabled = false;
-      this.camera.far = 900;
-    } else if (quality === 'medium') {
-      this.renderer.setPixelRatio(1);
-      this.renderer.shadowMap.enabled = true;
-      this.camera.far = 1300;
-    } else if (quality === 'high') {
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
-      this.renderer.shadowMap.enabled = true;
-      this.camera.far = 1650;
-    } else {
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-      this.renderer.shadowMap.enabled = true;
-      this.camera.far = 2000;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, profile.pixelRatioCap));
+    this.renderer.shadowMap.enabled = profile.shadowsEnabled;
+    this.sunLight.castShadow = profile.shadowsEnabled;
+    if (profile.shadowsEnabled) {
+      this.sunLight.shadow.mapSize.set(profile.shadowMapSize, profile.shadowMapSize);
     }
+    this.camera.far = profile.cameraFarM;
     this.camera.updateProjectionMatrix();
   }
 
@@ -535,13 +657,18 @@ export class IbbEngine {
     this.lastMissionSeed += 1;
     this.activeMission = createMissionForMode(modeId, this.lastMissionSeed);
     this.physics =
-      modeId === 'mountain'
-        ? createInitialPhysicsState(195, 32, -Math.PI / 2)
-        : modeId === 'street_race' || modeId === 'multiplayer'
-          ? createInitialPhysicsState(-15, -245, Math.PI / 2)
-          : createInitialPhysicsState(-62, 3, -Math.PI / 2);
+      this.inspectView === 'taiz_driver'
+        ? createInitialPhysicsState(taizCenterXAtZ(36) - 4.4, 36, Math.PI - 0.092)
+        : modeId === 'mountain'
+          ? createInitialPhysicsState(195, 32, -Math.PI / 2)
+          : modeId === 'street_race' || modeId === 'multiplayer'
+            ? createInitialPhysicsState(-15, -245, Math.PI / 2)
+            : createInitialPhysicsState(-62, 5.2, -Math.PI / 2);
+    if (this.inspectView === 'taiz_driver') {
+      this.cameraMode = 'cockpit';
+    }
 
-    this.playerVehicle.root.position.set(this.physics.x, this.physics.y, this.physics.z);
+    this.playerVehicle.root.position.set(this.physics.x, this.physics.y + 0.16, this.physics.z);
     this.playerVehicle.root.rotation.y = this.physics.heading;
 
     if (modeId === 'night_drive') {
@@ -563,8 +690,23 @@ export class IbbEngine {
     this.audio.unlock();
   }
 
+  public startCustomRoute(nodeIds: string[]): void {
+    this.activeMission = createCustomRouteMission(nodeIds);
+    const startCp = this.activeMission.checkpoints[0];
+    this.physics = createInitialPhysicsState(-62, 6.2, -Math.PI / 2);
+    if (startCp && Math.hypot(startCp.x - (-62), startCp.z - 6.2) < 10) {
+      this.physics = createInitialPhysicsState(-62, 6.2, -Math.PI / 2);
+    }
+    this.playerVehicle.root.position.set(this.physics.x, this.physics.y, this.physics.z);
+    this.playerVehicle.root.rotation.y = this.physics.heading;
+    this.applyAtmosphere();
+    this.updateCheckpointVisual();
+    this.snapCameraBehindPlayer();
+    this.audio.unlock();
+  }
+
   public resetVehiclePosition(): void {
-    this.physics = createInitialPhysicsState(-62, 3, -Math.PI / 2);
+    this.physics = createInitialPhysicsState(-62, 5.2, -Math.PI / 2);
     this.snapCameraBehindPlayer();
   }
 
@@ -709,7 +851,7 @@ export class IbbEngine {
       const py = groundHeightAt(px, pz);
       agent.x = px;
       agent.z = pz;
-      agent.vehicle.root.position.set(px, py, pz);
+      agent.vehicle.root.position.set(px, py + 0.16, pz);
       agent.vehicle.root.rotation.y = Math.atan2(-dx, -dz);
       agent.vehicle.wheels.forEach((w) => {
         w.rotation.x -= agent.speed * dt * 2.1;
@@ -744,9 +886,9 @@ export class IbbEngine {
   }
 
   private updateChunks(): void {
-    const px = this.physics.x;
-    const pz = this.physics.z;
-    const maxDist = this.quality === 'low' ? 320 : 520;
+    const px = this.inspectView?.startsWith('taiz_') ? taizCenterXAtZ(96) : this.physics.x;
+    const pz = this.inspectView?.startsWith('taiz_') ? 96 : this.physics.z;
+    const maxDist = getMobileProfile(this.quality).chunkStreamingRadiusM;
     this.world.chunkGroups.forEach((cg, key) => {
       const [cx, cz] = key.split('_').map(Number);
       const centerX = (cx + 0.5) * 180;
@@ -756,6 +898,37 @@ export class IbbEngine {
   }
 
   private updateCamera(dt: number): void {
+    if (this.inspectView && this.inspectView !== 'taiz_driver') {
+      if (this.inspectView === 'taiz_street') {
+        this.camera.fov = 58;
+        this.camera.updateProjectionMatrix();
+        this.camera.position.set(taizCenterXAtZ(20) - 4.2, 4.0, 20);
+        this.camera.lookAt(taizCenterXAtZ(124), 5.6, 124);
+        return;
+      }
+      if (this.inspectView === 'taiz_facade') {
+        this.camera.fov = 54;
+        this.camera.updateProjectionMatrix();
+        this.camera.position.set(taizCenterXAtZ(50) - 7.8, 5.2, 50);
+        this.camera.lookAt(taizCenterXAtZ(72) + 21.8, 7.6, 72);
+        return;
+      }
+      if (this.inspectView === 'taiz_intersection') {
+        this.camera.fov = 54;
+        this.camera.updateProjectionMatrix();
+        this.camera.position.set(22, 18, 2);
+        this.camera.lookAt(taizCenterXAtZ(44), 2.5, 44);
+        return;
+      }
+      if (this.inspectView === 'taiz_aerial') {
+        this.camera.fov = 54;
+        this.camera.updateProjectionMatrix();
+        this.camera.position.set(66, 56, 26);
+        this.camera.lookAt(taizCenterXAtZ(96), 4, 96);
+        return;
+      }
+    }
+
     const spec = VEHICLE_SPECS[this.currentVehicleId];
     if (this.screenState === 'title') {
       this.titleTime += dt;
@@ -791,30 +964,30 @@ export class IbbEngine {
     } else if (this.cameraMode === 'cockpit' || this.cameraMode === 'driver') {
       const off = this.cameraMode === 'driver' ? spec.driverEyeOffset : spec.cockpitCamOffset;
       _vecA.set(
-        this.physics.x + rx * off[0] + fx * (-off[2]),
-        this.physics.y + off[1],
-        this.physics.z + rz * off[0] + fz * (-off[2])
+        this.physics.x + rx * off[0] + fx * (-off[2] - 0.08),
+        this.physics.y + 0.16 + off[1] + 0.05,
+        this.physics.z + rz * off[0] + fz * (-off[2] - 0.08)
       );
-      _vecB.set(_vecA.x + fx * 25, _vecA.y - 0.8 + this.physics.slope * 18, _vecA.z + fz * 25);
+      _vecB.set(_vecA.x + fx * 25, _vecA.y - 1.35 + this.physics.slope * 18, _vecA.z + fz * 25);
       this.camPos.copy(_vecA);
       this.camLook.copy(_vecB);
-      this.camera.fov = 66;
+      this.camera.fov = 68;
       this.camera.updateProjectionMatrix();
     } else if (this.cameraMode === 'orbit') {
       this.orbitAngle += dt * 0.35;
-      const d = spec.chaseDistance * 1.45;
+      const d = spec.chaseDistance * 1.15;
       _vecA.set(
         this.physics.x + Math.cos(this.orbitAngle) * d,
-        this.physics.y + 4.8,
+        this.physics.y + 3.2,
         this.physics.z + Math.sin(this.orbitAngle) * d
       );
       this.camPos.lerp(_vecA, 1 - Math.exp(-6 * dt));
-      this.camLook.set(this.physics.x, this.physics.y + 1.4, this.physics.z);
+      this.camLook.set(this.physics.x, this.physics.y + 1.15, this.physics.z);
     } else {
-      // Side cinematic tracking view
-      _vecA.set(this.physics.x + rx * 7.8 - fx * 1.2, this.physics.y + 2.2, this.physics.z + rz * 7.8 - fz * 1.2);
+      // Side hero exterior tracking view
+      _vecA.set(this.physics.x + rx * 6.8 - fx * 1.8, this.physics.y + 2.0, this.physics.z + rz * 6.8 - fz * 1.8);
       this.camPos.lerp(_vecA, 1 - Math.exp(-7 * dt));
-      this.camLook.set(this.physics.x + fx * 2.5, this.physics.y + 1.25, this.physics.z + fz * 2.5);
+      this.camLook.set(this.physics.x + fx * 1.2, this.physics.y + 1.15, this.physics.z + fz * 1.2);
     }
 
     this.camera.position.copy(this.camPos);
@@ -891,8 +1064,8 @@ export class IbbEngine {
         this.audio.playImpact(res.impactStrength);
       }
 
-      // Apply vehicle transforms & articulated parts
-      this.playerVehicle.root.position.set(this.physics.x, this.physics.y, this.physics.z);
+      // Apply vehicle transforms & articulated parts (flush on elevated basalt road ribbon +0.16m)
+      this.playerVehicle.root.position.set(this.physics.x, this.physics.y + 0.16, this.physics.z);
       this.playerVehicle.root.rotation.order = 'YXZ';
       this.playerVehicle.root.rotation.y = this.physics.heading;
       this.playerVehicle.root.rotation.x = this.physics.slope;
@@ -929,7 +1102,7 @@ export class IbbEngine {
       }
     } else if (this.screenState === 'title') {
       // Gentle idle engine pose on title tour
-      this.playerVehicle.root.position.set(this.physics.x, this.physics.y, this.physics.z);
+      this.playerVehicle.root.position.set(this.physics.x, this.physics.y + 0.16, this.physics.z);
     }
 
     // Traffic, pedestrians, signals & rain
@@ -953,6 +1126,10 @@ export class IbbEngine {
 
     this.updateChunks();
     this.updateCamera(rawDt);
+
+    // Keep atmospheric sky dome centered on camera and drift clouds subtly
+    this.skyMesh.position.copy(this.camera.position);
+    this.skyMat.uniforms.uTime.value = elapsed;
 
     // Render frame
     this.renderer.render(this.scene, this.camera);
@@ -1015,6 +1192,8 @@ export class IbbEngine {
     this.trafficAgents.forEach((a) => a.vehicle.dispose());
     this.world.dispose();
     this.textures.dispose();
+    this.skyMesh.geometry.dispose();
+    this.skyMat.dispose();
     this.renderer.dispose();
   }
 }

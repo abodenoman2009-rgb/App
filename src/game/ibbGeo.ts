@@ -1,4 +1,5 @@
 import type { BuildingDef, LandmarkDef, RoadNode, RoadSegment } from './types';
+import { TAIZ_STREET_PHASE01_BUILDINGS, isInsideTaizPhase01Pilot } from './gis/taizStreetData';
 
 // Real center of Ibb City, Yemen ("اللواء الأخضر")
 export const IBB_ORIGIN_LAT = 13.9667;
@@ -102,7 +103,7 @@ export const ROAD_SEGMENTS: RoadSegment[] = [
   {
     id: 'taiz_street',
     nameAr: 'شارع تعز',
-    width: 15,
+    width: 18.4,
     type: 'avenue',
     lanes: 4,
     speedLimitKmh: 80,
@@ -425,12 +426,33 @@ export function generateCityBuildings(): BuildingDef[] {
     }
   );
 
-  // Align urban Yemeni buildings alongside main avenues, old city, and residential blocks
+  // Register exact Phase 01 Taiz Street footprints (collisions & GIS alignment; rendered as bespoke multi-LOD assets)
+  for (const tb of TAIZ_STREET_PHASE01_BUILDINGS) {
+    buildings.push({
+      id: `taiz_p01_${tb.id}`,
+      x: tb.x,
+      z: tb.z,
+      y: groundHeightAt(tb.x, tb.z),
+      width: tb.width,
+      depth: tb.depth,
+      height: tb.heightM,
+      rotationY: tb.rotationY,
+      style: tb.archetype === 'taiz_mosque_rahman' ? 'mosque' : 'commercial',
+      colorHex: tb.facadeMaterial === 'yemeni_stone' ? '#d7c5ab' : '#e0d6c2',
+      accentHex: '#f5f2eb',
+      floors: tb.floors,
+    });
+  }
+
+  // Align urban Yemeni buildings alongside main avenues, old city, and residential blocks (outside Phase 01 pilot)
   for (let i = 0; i < 360; i++) {
     const angle = rand() * Math.PI * 2;
     const radius = 32 + Math.pow(rand(), 0.72) * 235;
     const x = Math.cos(angle) * radius;
     const z = Math.sin(angle) * radius;
+
+    // Never place random filler inside the reconstructed Taiz Street Phase 01 corridor
+    if (isInsideTaizPhase01Pilot(x, z)) continue;
 
     // Exclude hero landmark pads
     let tooCloseToLandmark = false;

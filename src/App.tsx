@@ -74,10 +74,16 @@ export default function App() {
     });
   }, []);
 
-  // Sync game state attribute on body for accessibility & testing
+  // Sync game state attribute on body and AR/EN direction on html
   useEffect(() => {
     document.body.dataset.state = screen;
   }, [screen]);
+
+  useEffect(() => {
+    const lang = save.language || 'ar';
+    document.documentElement.lang = lang;
+    document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+  }, [save.language]);
 
   // Mount Three.js engine once cleanly
   useEffect(() => {
@@ -283,6 +289,10 @@ export default function App() {
       {/* Title Screen over live 3D camera tour of Ibb */}
       {screen === 'title' && modal === 'none' && (
         <TitleOverlay
+          language={save.language || 'ar'}
+          onToggleLanguage={() =>
+            updateSave((prev) => ({ ...prev, language: prev.language === 'en' ? 'ar' : 'en' }))
+          }
           onStart={handleStart}
           onOpenGarage={() => setModal('garage')}
           onOpenModes={() => setModal('modes')}
@@ -329,7 +339,19 @@ export default function App() {
 
       {/* Game Modes Modal */}
       {modal === 'modes' && (
-        <ModesModal onClose={() => setModal('none')} onStartMode={handleStartMode} />
+        <ModesModal
+          onClose={() => setModal('none')}
+          onStartMode={handleStartMode}
+          onStartCustomRoute={(nodeIds) => {
+            (document.activeElement as HTMLElement | null)?.blur?.();
+            setCurrentMode('custom_race');
+            setModal('none');
+            setSummary(null);
+            engineRef.current?.startCustomRoute(nodeIds);
+            setScreen('playing');
+            engineRef.current?.setScreenState('playing');
+          }}
+        />
       )}
 
       {/* Pause & Settings Modal */}
