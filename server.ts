@@ -437,8 +437,24 @@ async function startServer(): Promise<void> {
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true, hmr: false },
+      server: { middlewareMode: true, hmr: false, ws: false },
       appType: 'spa',
+    });
+    // Keep Vite's real updateStyle/removeStyle/injectQuery helpers while suppressing the
+    // dead port-24678 HMR WebSocket connect call that rejects in @vite/client:234:39.
+    app.get('/@vite/client', async (_req, res, next) => {
+      try {
+        const mod = await vite.transformRequest('/@vite/client');
+        if (!mod?.code) return next();
+        const patched = mod.code.replace(
+          /transport\.connect\(createHMRHandler\(handleMessage\)\);/g,
+          '/* HMR WebSocket disabled in sandbox */'
+        );
+        res.setHeader('Cache-Control', 'no-cache');
+        res.type('application/javascript').send(patched);
+      } catch (err) {
+        next(err);
+      }
     });
     app.use(vite.middlewares);
   } else {
